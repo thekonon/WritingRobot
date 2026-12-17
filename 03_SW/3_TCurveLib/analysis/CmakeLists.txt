@@ -1,0 +1,33 @@
+# Target 1: standalone analysis executable
+add_executable(TCurveAnalysis analysis.cpp)
+
+target_include_directories(TCurveAnalysis PRIVATE ../inc)
+target_link_libraries(TCurveAnalysis PRIVATE TCurve)
+
+add_custom_command(TARGET TCurveAnalysis POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:TCurve>
+        $<TARGET_FILE_DIR:TCurveAnalysis>
+)
+
+# Target 2: Python extension module (tcurve.pyd on Windows)
+find_package(pybind11 CONFIG REQUIRED)
+
+pybind11_add_module(tcurve
+    tcurve_python.cpp
+)
+
+target_link_libraries(tcurve
+    PRIVATE TCurve
+)
+
+target_include_directories(tcurve
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/inc
+)
+
+add_custom_command(TARGET tcurve POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:TCurve>
+        $<TARGET_FILE_DIR:tcurve>
+)

@@ -21,7 +21,16 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "can_comm.h"
+#include "motion_planner.h"
+#include "motion_wrap.h"
+#include "robot_comm.h"
+#include "rtt.h"
+#include "settings.h"
+#include "step_generator.h"
+#include "stream_comm.h"
+#include "uart2.h"
+#include <a4988.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,6 +40,15 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
+// All settings (steps per arm turn, motion limits, motor direction, ...) come from
+// 0_Settings/settings.yaml through the generated settings.h. Positive step = arm angle
+// increases (counter-clockwise, as in the ControlApp); flip motor.invert if a motor turns
+// the wrong way.
+constexpr int32_t STEPS_PER_ARM_TURN = settings::STEPS_PER_ARM_TURN;
+
+// TIM2 counts at 1 MHz (72 MHz / 72); its period is set per step by the step generator
+constexpr uint32_t STEP_PULSE_US = 2;   // A4988: STEP high >= 1 us
 
 /* USER CODE END PD */
 
@@ -47,6 +65,39 @@ TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 
 /* USER CODE BEGIN PV */
+
+// Motor 1 = left arm (phi1, Set_motors Motor_1), motor 2 = right arm (phi3, Motor_2)
+A4988 motorLeft(STEP_1_GPIO_Port, STEP_1_Pin, DIR_1_GPIO_Port, DIR_1_Pin, settings::MOTOR_INVERT[0]);
+A4988 motorRight(STEP_2_GPIO_Port, STEP_2_Pin, DIR_2_GPIO_Port, DIR_2_Pin, settings::MOTOR_INVERT[1]);
+
+// Set_motors -> look-ahead queue -> step pulses with constant acceleration (TIM2 interrupt)
+motion::Planner planner({settings::MOTION_MAX_VELOCITY, settings::MOTION_ACCELERATION,
+                         settings::MOTION_MAX_SPEED_JUMP});
+motion::StepGenerator stepGenerator(planner);
+motion::StepGenerator::Step pendingStep = {0, 0, motion::StepGenerator::IDLE_DELAY_US};
+
+/**
+ * Step interrupt diagnostics, read with a debugger (e.g. OpenOCD telnet: mdw &stepDiag 8).
+ * Times are DWT cycles at 72 MHz (the counter wraps after 59 s).
+ */
+struct StepDiag
+{
+	volatile uint32_t isrMaxCycles;    ///< longest step interrupt
+	volatile uint32_t isrLastCycles;   ///< the last one
+	volatile uint32_t steps;           ///< interrupts that made a step (either motor)
+	volatile uint32_t late;            ///< next step planned after its time had passed (should stay 0)
+	volatile uint32_t firstStepCycle;  ///< first step of the current/last movement
+	volatile uint32_t lastStepCycle;   ///< latest step
+	volatile uint32_t movements;       ///< starts from rest
+	volatile uint32_t nextMaxCycles;   ///< longest StepGenerator::next() (the planning part)
+};
+StepDiag stepDiag = {};
+
+// Links to the ControlApp that bypass CAN; all of them feed robot_comm
+Uart2 uart2;                  // USART2: PA2 = TX, PA3 = RX, 115200 8N1
+Rtt rtt;                      // over the ST-Link, see rtt_server.cfg
+StreamComm uartLink(uart2);
+StreamComm rttLink(rtt);
 
 /* USER CODE END PV */
 
@@ -65,23 +116,185 @@ static void MX_NVIC_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+/**
+ * Move the commands from the ControlApp (any link) into the motion planner.
+ *
+ * There is no homing yet, so the firmware does not know where the arms are after power-up.
+ * The first Set_motors after a reset therefore only *sets* the position counters: the app
+ * sends the pose it shows when you press Connect, and the arms must be in that pose.
+ * Every later Set_motors is queued as a move; the planner looks ahead over the queue, so the
+ * motors keep their speed towards far points and slow down in time for close ones.
+ */
+static void applyCommands()
 {
-	if (htim->Instance == TIM2)
+	static bool synced = false;
+
+	// Motion limits from the app (Set_motion): apply now, or once the queue has run empty
+	can_protocol::SetMotion setMotion;
+	if (robot_comm::takeSetMotion(setMotion))
 	{
-		// Your interrupt code here (runs every 100 µs)
-		HAL_GPIO_TogglePin(STEP_1_GPIO_Port, STEP_1_Pin);
-		HAL_GPIO_TogglePin(STEP_2_GPIO_Port, STEP_2_Pin);
+		const motion::Limits limits = {static_cast<float>(setMotion.maxVelocity),
+		                               static_cast<float>(setMotion.acceleration),
+		                               planner.limits().maxSpeedJump};
+		if (!planner.requestLimits(limits)) robot_comm::countError();   // 0 is not a limit
 	}
+	planner.update();
+	robot_comm::setMotionStatus(planner.requestedLimits().maxVelocity, planner.requestedLimits().acceleration,
+	                            planner.limitsPending());
+
+	can_protocol::SetMotors received;
+	while (planner.freeSlots() > 0 && robot_comm::peekSetMotors(received))
+	{
+		// The app sends angles wrapped to one turn (0 .. STEPS_PER_ARM_TURN-1)
+		const int32_t wrapped[motion::NUM_AXES] = {static_cast<int32_t>(received.motor1),
+		                                           static_cast<int32_t>(received.motor2)};
+		if (!synced)
+		{
+			motorLeft.setSteps(wrapped[0]);
+			motorRight.setSteps(wrapped[1]);
+			planner.reset(wrapped);
+			synced = true;
+		}
+		else
+		{
+			// Shortest way from the previous target, also across 0 and below it:
+			// at 5 steps, a request for 11995 (= -5) moves -10 steps to -5, not +11990.
+			int32_t target[motion::NUM_AXES];
+			for (uint8_t axis = 0; axis < motion::NUM_AXES; axis++)
+			{
+				target[axis] = motion::nearestTarget(planner.lastTarget(axis), wrapped[axis], STEPS_PER_ARM_TURN);
+			}
+			planner.push(target);
+		}
+		robot_comm::popSetMotors();
+	}
+	robot_comm::setQueueStatus(static_cast<uint8_t>(planner.freeSlots()),
+	                           static_cast<uint8_t>(motion::Planner::CAPACITY),
+	                           stepGenerator.isMoving() || !planner.empty());
+
+	can_protocol::SetSteps steps;
+	if (robot_comm::takeSetSteps(steps))
+	{
+		// The CSV defines Set_stepps for motor 1 only. Queued moves are relative, so they stay
+		// where they are; only the reference for the next Set_motors moves along.
+		const int32_t before = motorLeft.getSteps();
+		motorLeft.setSteps(steps.motor1);
+		planner.shiftPosition(0, static_cast<int32_t>(steps.motor1) - before);
+		if (!synced)
+		{
+			const int32_t position[motion::NUM_AXES] = {motorLeft.getSteps(), motorRight.getSteps()};
+			planner.reset(position);
+			synced = true;
+		}
+	}
+
+	// Reported in Config_cur_step as the angle within one turn (0 .. 9599 fits the 14 bits);
+	// the counters themselves keep counting below 0 and past a full turn
+	robot_comm::setCurrentSteps(
+		static_cast<uint16_t>(motion::nearestTarget(STEPS_PER_ARM_TURN / 2 - 1, motorLeft.getSteps(), STEPS_PER_ARM_TURN)),
+		static_cast<uint16_t>(motion::nearestTarget(STEPS_PER_ARM_TURN / 2 - 1, motorRight.getSteps(), STEPS_PER_ARM_TURN)));
 }
 
-void update_timer_period_us(uint32_t microseconds)
+/**
+ * Status LED (PC13): shows whether the PC talks to the board.
+ * One pattern repeats every second, in 10 slots of 100 ms (bit 9 = first slot, 1 = LED on):
+ *
+ *   slow blink     ▇▇▇▇▇_____   nothing received: firmware runs, no PC link
+ *   double flash   ▇_▇_______   UART link: valid frames within the last LINK_TIMEOUT_MS
+ *   triple flash   ▇_▇_▇_____   RTT link (ST-Link)
+ *
+ * The ControlApp sends a keep-alive every 0.5 s while connected, so the pattern
+ * also holds while the pen is not moving. A bad frame (wrong CRC) does not count.
+ */
+static void updateStatusLed()
 {
-	uint32_t ticks = microseconds - 1; // at 1 MHz base
-	__HAL_TIM_DISABLE(&htim2);         // optional: stop timer briefly
-	__HAL_TIM_SET_AUTORELOAD(&htim2, ticks);
-	__HAL_TIM_SET_COUNTER(&htim2, 0);  // reset counter if you want a clean start
-	__HAL_TIM_ENABLE(&htim2);          // restart
+	constexpr uint32_t LINK_TIMEOUT_MS = 1500;
+	constexpr uint16_t PATTERN_IDLE = 0b1111100000;
+	constexpr uint16_t PATTERN_UART = 0b1010000000;
+	constexpr uint16_t PATTERN_RTT  = 0b1010100000;
+
+	static uint32_t uartFrames = 0, rttFrames = 0;
+	static uint32_t uartSeen = 0, rttSeen = 0;
+	static bool uartEver = false, rttEver = false;
+	const uint32_t now = HAL_GetTick();
+
+	if (uartLink.framesReceived() != uartFrames)
+	{
+		uartFrames = uartLink.framesReceived();
+		uartSeen = now;
+		uartEver = true;
+	}
+	if (rttLink.framesReceived() != rttFrames)
+	{
+		rttFrames = rttLink.framesReceived();
+		rttSeen = now;
+		rttEver = true;
+	}
+
+	uint16_t pattern = PATTERN_IDLE;
+	if (uartEver && now - uartSeen < LINK_TIMEOUT_MS) pattern = PATTERN_UART;
+	else if (rttEver && now - rttSeen < LINK_TIMEOUT_MS) pattern = PATTERN_RTT;
+
+	const uint32_t slot = (now / 100u) % 10u;
+	const bool on = (pattern >> (9u - slot)) & 1u;
+	// The Blue Pill LED lights when PC13 is low
+	HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, on ? GPIO_PIN_RESET : GPIO_PIN_SET);
+}
+
+/**
+ * Step timer (TIM2, 1 MHz, variable period). Each interrupt:
+ *   1. raises STEP for the step planned in the previous interrupt (it is due now; its DIR
+ *      was set back then, long before the edge),
+ *   2. plans the next step and sets the timer period to its delay (no ARR preload, so it
+ *      counts for this period already: the next interrupt comes exactly delayUs after this one),
+ *   3. lowers STEP (>= STEP_PULSE_US after 1) and sets DIR for the next step.
+ * With nothing to do, it looks for new moves every IDLE_DELAY_US.
+ */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+	if (htim->Instance != TIM2) return;
+	const uint32_t entry = DWT->CYCCNT;
+	static bool wasIdle = true;
+
+	const uint8_t due = pendingStep.stepMask;
+	if (due & 1u) motorLeft.beginStep();
+	if (due & 2u) motorRight.beginStep();
+	if (due != 0)
+	{
+		if (wasIdle)
+		{
+			stepDiag.firstStepCycle = entry;
+			stepDiag.movements = stepDiag.movements + 1;
+		}
+		stepDiag.lastStepCycle = entry;
+		stepDiag.steps = stepDiag.steps + 1;
+	}
+	wasIdle = (due == 0);
+
+	const uint32_t planStart = DWT->CYCCNT;
+	pendingStep = stepGenerator.next();
+	const uint32_t planCycles = DWT->CYCCNT - planStart;
+	if (planCycles > stepDiag.nextMaxCycles) stepDiag.nextMaxCycles = planCycles;
+	__HAL_TIM_SET_AUTORELOAD(&htim2, pendingStep.delayUs - 1u);
+	if (__HAL_TIM_GET_COUNTER(&htim2) >= pendingStep.delayUs - 1u)
+	{
+		// Planning took longer than the delay: without this the counter would run up to 65535
+		htim2.Instance->EGR = TIM_EGR_UG;   // next interrupt at once
+		stepDiag.late = stepDiag.late + 1;
+	}
+
+	if (due != 0)
+	{
+		while (__HAL_TIM_GET_COUNTER(&htim2) < STEP_PULSE_US) {}
+		motorLeft.endStep();
+		motorRight.endStep();
+	}
+	if (pendingStep.stepMask & 1u) motorLeft.setDirection(pendingStep.forwardMask & 1u);
+	if (pendingStep.stepMask & 2u) motorRight.setDirection(pendingStep.forwardMask & 2u);
+
+	const uint32_t cycles = DWT->CYCCNT - entry;
+	stepDiag.isrLastCycles = cycles;
+	if (cycles > stepDiag.isrMaxCycles) stepDiag.isrMaxCycles = cycles;
 }
 
 /* USER CODE END 0 */
@@ -103,7 +316,7 @@ int main(void)
 	HAL_Init();
 
 	/* USER CODE BEGIN Init */
-
+	rtt.init();   // early, so OpenOCD finds the RTT block right after reset
 	/* USER CODE END Init */
 
 	/* Configure the system clock */
@@ -123,7 +336,16 @@ int main(void)
 	/* Initialize interrupts */
 	MX_NVIC_Init();
 	/* USER CODE BEGIN 2 */
-	// Enable interrupts
+	// CAN link to the ControlApp. Fails without a connected bus; the rest keeps running.
+	can_comm::init(&hcan);
+	uart2.init(settings::SERIAL_BAUDRATE);
+
+	// Cycle counter for stepDiag
+	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+	DWT->CYCCNT = 0;
+	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
+	// Step timer: the step generator sets the period per step from here on
 	HAL_TIM_Base_Start_IT(&htim2);
 
 	// Enable stepper motors
@@ -136,31 +358,20 @@ int main(void)
 	HAL_GPIO_WritePin(STEP_1_GPIO_Port, STEP_1_Pin, GPIO_PIN_RESET);
 	HAL_GPIO_WritePin(STEP_2_GPIO_Port, STEP_2_Pin, GPIO_PIN_RESET);
 
-	curve.setAcceleration(50.0f);
-	curve.setDeltaPhi(10.0f);
-	curve.setMaxVelocity(25.0f);
-
-	if(curve.recalculateInternalVariables() != TCurveError::OK) Error_Handler();
-
-	float t_max = curve.getTMax();
-
 	/* USER CODE END 2 */
 
 	/* Infinite loop */
 	/* USER CODE BEGIN WHILE */
-	uint32_t new_period = 200 - 1;   // 200 µs
 	while (1)
 	{
 		/* USER CODE END WHILE */
 
 		/* USER CODE BEGIN 3 */
-		HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-		HAL_Delay(500);
-		HAL_GPIO_TogglePin(DIR_1_GPIO_Port, DIR_1_Pin);
-		HAL_GPIO_TogglePin(DIR_2_GPIO_Port, DIR_2_Pin);
-
-		update_timer_period_us(new_period);
-		new_period += 1;
+		can_comm::process();
+		uartLink.process();
+		rttLink.process();
+		applyCommands();
+		updateStatusLed();   // blink pattern = which PC link is active
 	}
 	/* USER CODE END 3 */
 }
@@ -319,7 +530,7 @@ static void MX_TIM2_Init(void)
 	htim2.Instance = TIM2;
 	htim2.Init.Prescaler = 72-1;
 	htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-	htim2.Init.Period = 100-1;
+	htim2.Init.Period = 1000-1;
 	htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
 	htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
 	if (HAL_TIM_Base_Init(&htim2) != HAL_OK)

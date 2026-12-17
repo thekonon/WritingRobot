@@ -1,18 +1,16 @@
-import os
-import sys
 from math import isclose
 import pytest
-from typing import Optional, Tuple
-
-current_dir = os.path.dirname(os.path.abspath(__file__))
-root_dir = os.path.abspath(os.path.join(current_dir, '..'))
-sys.path.append(root_dir)
 
 from src.mechanics.circle import Circle
 
 def assert_tuple_almost_equal(t1, t2, places=7):
     """Helper function to compare tuples of floats with tolerance"""
     return all(isclose(a, b, abs_tol=10**-places) for a, b in zip(t1, t2))
+
+def test_circle_init():
+    c = Circle((1, 2), 5)
+    assert c.mid_point == (1, 2)
+    assert c.radius == 5
 
 def test_intersecting_circles():
     c1 = Circle((0, 0), 10)

@@ -1,0 +1,23 @@
+# STM32CubeIDE build output
+/Debug/
+/Release/
+
+# STM32 for VSCode build output and generated files
+/build/
+/STM32Make.make
+# machine-specific tool paths
+/.stm32env
+
+# Compiler / linker artifacts (anywhere)
+*.o
+*.d
+*.su
+*.cyclo
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+
+# PC test build (test/CMakeLists.txt)
+/test/build/
