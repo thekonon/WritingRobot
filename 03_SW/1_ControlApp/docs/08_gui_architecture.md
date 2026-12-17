@@ -169,7 +169,7 @@ shading never disagrees with the robot.
 | Rejected input **flashes red** and snaps back | Instant, non-modal feedback. No dialogs to click away. |
 | Ink trail ("pen down") | It's a writing robot: you can preview what a motion would draw. |
 | Zoom shown as % of real size | 100 % means 1 mm of robot = 1 mm on your monitor (from the screen DPI). |
-| Theme and window size are remembered (`QSettings`) | The app reopens the way you left it. `config.yaml` only sets the first-start defaults. |
+| Theme and window size are remembered (`QSettings`) | The app reopens the way you left it. `settings.yaml` only sets the first-start defaults. |
 
 ## 6. Throttling the bus
 

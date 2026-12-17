@@ -5,7 +5,7 @@
 ```
 1_ControlApp/
 ├── main.py                     Entry point: load_config() → src.gui.run()
-├── config.yaml                 User settings (robot geometry, motors, CAN, window/theme defaults)
+│                               (settings: 03_SW/0_Settings/settings.yaml, shared with the firmware)
 ├── requirements.txt            Runtime deps (UTF-8): PySide6, python-can, PyYAML
 ├── requirements-dev.txt        + pytest, black, flake8, mypy, types-PyYAML
 ├── pyproject.toml              pytest config (pythonpath = ".", testpaths = "test")
@@ -52,7 +52,7 @@
     ├── test_robot.py           IK, FK (incl. B-08), state safety, tip closure, singular curve
     ├── test_mixins.py          legacy math helpers (atan2, circle checks)
     ├── test_circle.py          Circle intersection
-    ├── test_config.py          config.yaml loading and validation
+    ├── test_config.py          settings.yaml loading and validation, settings.h up to date
     ├── test_can_handler.py     frame layout, sending over python-can's virtual bus, socketcan setup (faked)
     ├── test_motor_link.py      CAN on the virtual bus, UART on loop://, RTT on a local socket, error messages
     ├── test_stream_protocol.py stream frames pinned to bytes produced by the firmware code, MotorUnits
@@ -121,7 +121,7 @@ The dial path is the same, except it starts at `Sidebar → vm.set_motor_angles(
 
 | I want to… | Change |
 |------------|--------|
-| Change arm lengths / start point / first-start window size or theme | `config.yaml` (defaults: `src/config.py`) |
+| Change arm lengths / start point / first-start window size or theme / motion limits | `03_SW/0_Settings/settings.yaml` (defaults: `src/config.py`), then `python 0_Settings/generate.py` for the firmware |
 | Add a new setting | a field in the matching dataclass in `src/config.py`, then use `config.<section>.<field>` |
 | Change colours | `src/gui/theme.py` (token values for `DARK` / `LIGHT`) |
 | Change what the canvas draws | `src/gui/canvas/robot_canvas.py` (`_paint_*` methods) |

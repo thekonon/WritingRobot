@@ -137,6 +137,17 @@ void A4988::tick()
 	m_wait = static_cast<uint16_t>(m_interval - 2);   // this tick (high) + the next (low) are 2
 }
 
+void A4988::beginStep()
+{
+	pinHigh(m_stepPort, m_stepPin);
+	m_position = m_forward ? m_position + 1 : m_position - 1;
+}
+
+void A4988::endStep()
+{
+	pinLow(m_stepPort, m_stepPin);
+}
+
 void A4988::writeDirPin(bool forward)
 {
 	if (forward != m_invertDirection)

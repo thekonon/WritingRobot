@@ -4,6 +4,7 @@
  */
 #include "robot_comm.h"
 #include "irq_lock.h"
+#include "settings.h"
 
 using namespace can_protocol;
 
@@ -13,16 +14,25 @@ namespace robot_comm
 namespace
 {
 
-/* Commands received (newest wins). */
-SetMotors s_setMotors = {0, 0};
-volatile bool s_hasSetMotors = false;
+/* Set_motors in the order received (a ring; the main loop moves them to the planner). */
+SetMotors s_setMotors[SET_MOTORS_FIFO_SIZE];
+volatile uint8_t s_setMotorsHead = 0;   // next to take
+volatile uint8_t s_setMotorsCount = 0;
+volatile uint16_t s_setMotorsReceived = 0;   // all of them, also dropped ones (Status_queue)
+
+/* Set_stepps: newest wins. */
 SetSteps s_setSteps = {0};
 volatile bool s_hasSetSteps = false;
 
-/* State reported to the app. Defaults: MS1..MS3 high (1/16), lengths as in config.yaml. */
-ConfigSteps s_microstepping = {4, 4};
+/* State reported to the app. Defaults from 0_Settings/settings.yaml. */
+ConfigSteps s_microstepping = {settings::MOTOR_MICROSTEPPING_LOG2, settings::MOTOR_MICROSTEPPING_LOG2};
 ConfigCurStep s_curStep = {0, 0};
-ConfigLengths s_lengths = {{100, 100, 100, 100, 50}};
+ConfigLengths s_lengths = {{settings::ROBOT_LENGTHS_MM[0], settings::ROBOT_LENGTHS_MM[1],
+                            settings::ROBOT_LENGTHS_MM[2], settings::ROBOT_LENGTHS_MM[3],
+                            settings::ROBOT_LENGTHS_MM[4]}};
+uint8_t s_plannerFree = 0;
+uint8_t s_queueSize = 0;
+bool s_moving = false;
 
 volatile uint32_t s_errors = 0;
 
@@ -42,8 +52,19 @@ uint8_t handleMessage(uint16_t id, const uint8_t *data, uint8_t dlc)
 		if (ok)
 		{
 			IrqLock lock;
-			s_setMotors = msg;
-			s_hasSetMotors = true;
+			// Counted even when dropped: the app's flow control compares it with what it sent
+			s_setMotorsReceived = static_cast<uint16_t>(s_setMotorsReceived + 1u);
+			if (s_setMotorsCount < SET_MOTORS_FIFO_SIZE)
+			{
+				const uint8_t slot = static_cast<uint8_t>((s_setMotorsHead + s_setMotorsCount) % SET_MOTORS_FIFO_SIZE);
+				s_setMotors[slot] = msg;
+				s_setMotorsCount = static_cast<uint8_t>(s_setMotorsCount + 1u);
+			}
+			else
+			{
+				ok = false;   // the app sent more than Status_queue allowed
+			}
+			replies = REPLY_QUEUE;
 		}
 		break;
 	}
@@ -70,7 +91,8 @@ uint8_t handleMessage(uint16_t id, const uint8_t *data, uint8_t dlc)
 			replies = static_cast<uint8_t>((req.microsteps ? REPLY_STEPS : 0) |
 			                               (req.curSteps   ? REPLY_CUR_STEP : 0) |
 			                               (req.lengths    ? REPLY_LENGTHS : 0) |
-			                               (req.firmware   ? REPLY_FIRMWARE : 0));
+			                               (req.firmware   ? REPLY_FIRMWARE : 0) |
+			                               (req.queue      ? REPLY_QUEUE : 0));
 		}
 		break;
 	}
@@ -111,6 +133,18 @@ bool nextReply(uint8_t &pending, uint16_t &id, uint8_t data[8], uint8_t &dlc)
 		id = ID_CONFIG_FIRMWARE;
 		dlc = encode(ConfigFirmware{FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR}, data);
 	}
+	else if (pending & REPLY_QUEUE)
+	{
+		pending &= static_cast<uint8_t>(~REPLY_QUEUE);
+		id = ID_STATUS_QUEUE;
+		const uint8_t waiting = s_setMotorsCount;
+		StatusQueue status;
+		status.freeSlots = s_plannerFree > waiting ? static_cast<uint8_t>(s_plannerFree - waiting) : 0;
+		status.queueSize = s_queueSize;
+		status.received = s_setMotorsReceived;
+		status.moving = s_moving;
+		dlc = encode(status, data);
+	}
 	else
 	{
 		pending = 0;   // drop unknown bits
@@ -119,13 +153,33 @@ bool nextReply(uint8_t &pending, uint16_t &id, uint8_t data[8], uint8_t &dlc)
 	return true;
 }
 
-bool takeSetMotors(SetMotors &out)
+bool peekSetMotors(SetMotors &out)
 {
 	IrqLock lock;
-	if (!s_hasSetMotors) return false;
-	out = s_setMotors;
-	s_hasSetMotors = false;
+	if (s_setMotorsCount == 0) return false;
+	out = s_setMotors[s_setMotorsHead];
 	return true;
+}
+
+void popSetMotors()
+{
+	IrqLock lock;
+	if (s_setMotorsCount == 0) return;
+	s_setMotorsHead = static_cast<uint8_t>((s_setMotorsHead + 1u) % SET_MOTORS_FIFO_SIZE);
+	s_setMotorsCount = static_cast<uint8_t>(s_setMotorsCount - 1u);
+}
+
+uint8_t waitingSetMotors()
+{
+	return s_setMotorsCount;
+}
+
+void setQueueStatus(uint8_t plannerFree, uint8_t queueSize, bool moving)
+{
+	IrqLock lock;
+	s_plannerFree = plannerFree;
+	s_queueSize = queueSize;
+	s_moving = moving;
 }
 
 bool takeSetSteps(SetSteps &out)

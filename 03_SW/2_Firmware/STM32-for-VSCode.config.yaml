@@ -79,6 +79,7 @@ excludes:
 # If a CubeMX makefile is present it will automatically include the include directories from that makefile.
 includeDirectories:
   - Core/Inc
+  - ../0_Settings # settings.h, generated from settings.yaml
   - Drivers/STM32F1xx_HAL_Driver/Inc
   - Drivers/STM32F1xx_HAL_Driver/Inc/Legacy
   - Drivers/CMSIS/Device/ST/STM32F1xx/Include

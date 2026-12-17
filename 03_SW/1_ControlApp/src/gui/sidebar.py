@@ -57,6 +57,11 @@ def _robot_info_text(info: RobotInfo) -> str:
         details.append(f"steps L {info.steps[0]} R {info.steps[1]}")
     if details:
         lines.append(" · ".join(details))
+    if info.queue_size is not None:
+        queue = f"queue {info.queue_size - (info.queue_free or 0)}/{info.queue_size}"
+        if info.pending:
+            queue += f" · {info.pending} waiting in the app"
+        lines.append(queue + (" · moving" if info.moving else ""))
     return "\n".join(lines)
 
 
@@ -337,7 +342,7 @@ class Sidebar(QScrollArea):
         footer.setObjectName("Mono")
         footer.setWordWrap(True)
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        footer.setToolTip("Arm lengths from config.yaml")
+        footer.setToolTip("Arm lengths from 0_Settings/settings.yaml")
         return footer
 
     # --------------------------------------------------------------- theming

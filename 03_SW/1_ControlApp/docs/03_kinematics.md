@@ -24,7 +24,7 @@ drives a 2-link arm, and the two arms meet at the pen tip **M**.
 | l4 | `lengths[3]` | C→M | 100 |
 | l5 | `lengths[4]` | O→B, motor spacing | 50 |
 
-The lengths come from `RobotConfig.lengths` (`config.yaml` → `robot.lengths`). All five must be positive.
+The lengths come from `RobotConfig.lengths` (`0_Settings/settings.yaml` → `robot.lengths`). All five must be positive.
 
 ## Angle convention
 
@@ -107,6 +107,6 @@ than 1e-6 mm apart, it logs a warning. Tests check this never happens.
 
 ## Motor units
 
-Steps are not used yet. `config.yaml → motor` already holds `steps_per_rev` (200),
-`microstepping` (16) and `gear_ratio` (3, placeholder). The planned conversion (P-05) is
-`steps = φ / 2π · steps_per_rev · microstepping · gear_ratio`.
+`settings.yaml → motor` holds `steps_per_rev` (200), `microstepping` (16) and `gear_ratio`
+(3.75, still to be measured). `MotorUnits` converts
+`steps = φ / 2π · steps_per_rev · microstepping · gear_ratio` (12000 steps per arm turn).

@@ -1,4 +1,7 @@
-"""Application configuration: defaults in code, overridable by config.yaml."""
+"""Application configuration: defaults in code, overridable by 03_SW/0_Settings/settings.yaml.
+
+settings.yaml is shared with the firmware (0_Settings/generate.py turns it into settings.h).
+"""
 
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -6,7 +9,7 @@ from typing import Any
 
 import yaml
 
-DEFAULT_CONFIG_PATH: Path = Path(__file__).resolve().parent.parent / "config.yaml"
+DEFAULT_CONFIG_PATH: Path = Path(__file__).resolve().parents[2] / "0_Settings" / "settings.yaml"
 
 
 @dataclass(frozen=True)
@@ -46,7 +49,31 @@ class RobotConfig:
 class MotorConfig:
     steps_per_rev: int = 200
     microstepping: int = 16
-    gear_ratio: float = 3.0
+    gear_ratio: float = 3.75
+    invert: tuple[bool, bool] = (False, False)  # left, right: used by the firmware
+
+    def __post_init__(self) -> None:
+        invert = tuple(self.invert)
+        if len(invert) != 2 or not all(isinstance(v, bool) for v in invert):
+            raise ValueError(f"motor.invert needs 2 booleans (left, right), got {self.invert!r}")
+        object.__setattr__(self, "invert", invert)
+
+
+@dataclass(frozen=True)
+class MotionConfig:
+    """Limits of the firmware's motion planner, per motor, in microsteps (docs/04_communication.md)."""
+
+    max_velocity: float = 3000.0  # [steps/s]
+    acceleration: float = 20000.0  # [steps/s²]
+    max_speed_jump: float = 200.0  # [steps/s] instant speed change at a corner
+    queue_size: int = 32  # Set_motors the firmware buffers (power of 2)
+
+    def __post_init__(self) -> None:
+        for name in ("max_velocity", "acceleration", "max_speed_jump"):
+            if float(getattr(self, name)) <= 0:
+                raise ValueError(f"motion.{name} must be positive, got {getattr(self, name)!r}")
+        if not 2 <= self.queue_size <= 128 or self.queue_size & (self.queue_size - 1):
+            raise ValueError(f"motion.queue_size must be a power of 2 in 2..128, got {self.queue_size!r}")
 
 
 @dataclass(frozen=True)
@@ -85,7 +112,7 @@ class RttConfig:
     port: int = 9090
     start_server: bool = True  # start OpenOCD on Connect if nothing listens on the port
     openocd: str = ""  # path to openocd; "" = PATH, then the xPack install in %APPDATA%
-    firmware_dir: str = "../2_Firmware"  # holds openocd.cfg + rtt_server.cfg; relative to config.yaml
+    firmware_dir: str = "../2_Firmware"  # holds openocd.cfg + rtt_server.cfg; relative to settings.yaml
 
 
 @dataclass(frozen=True)
@@ -93,6 +120,7 @@ class Config:
     app: AppConfig = field(default_factory=AppConfig)
     robot: RobotConfig = field(default_factory=RobotConfig)
     motor: MotorConfig = field(default_factory=MotorConfig)
+    motion: MotionConfig = field(default_factory=MotionConfig)
     connection: ConnectionConfig = field(default_factory=ConnectionConfig)
     can: CanConfig = field(default_factory=CanConfig)
     serial: SerialConfig = field(default_factory=SerialConfig)
@@ -112,7 +140,7 @@ def _build_section(section_cls: type, name: str, values: Any) -> Any:
 
 
 def load_config(path: Path | str | None = None) -> Config:
-    """Load config.yaml; a missing file or missing keys fall back to the defaults."""
+    """Load settings.yaml; a missing file or missing keys fall back to the defaults."""
     path = Path(path) if path else DEFAULT_CONFIG_PATH
     if not path.exists():
         return Config()
@@ -129,6 +157,7 @@ def load_config(path: Path | str | None = None) -> Config:
         "app": AppConfig,
         "robot": RobotConfig,
         "motor": MotorConfig,
+        "motion": MotionConfig,
         "connection": ConnectionConfig,
         "can": CanConfig,
         "serial": SerialConfig,

@@ -1,0 +1,50 @@
+# Writing Robot settings: the one place for everything the ControlApp and the firmware use.
+#
+#   ControlApp  reads this file at start (1_ControlApp/src/config.py). Unknown keys are rejected,
+#               a missing key falls back to the default in config.py.
+#   Firmware    uses the generated header settings.h. After changing robot, motor, motion or
+#               serial, run   python 0_Settings/generate.py   and rebuild + flash the firmware.
+#               (A ControlApp test fails while settings.h is out of date.)
+
+app:
+  title: Writing Robot
+  width: 1280         # window width  [px] (first start; afterwards the last size is remembered)
+  height: 820         # window height [px]
+  theme: dark         # dark | light (first start; toggle with Ctrl+T)
+
+robot:
+  lengths: [100, 100, 100, 100, 50]   # l1, l2, l3, l4, l5 [mm] - see 1_ControlApp/docs/03_kinematics.md
+  initial_position: [25, 150]         # pen tip at start [mm]
+
+motor:
+  steps_per_rev: 200   # full steps per motor revolution (1.8 deg motor)
+  microstepping: 16    # A4988 MS1..MS3 all high in firmware -> 1/16
+  gear_ratio: 3.75     # motor revolutions per arm revolution - TODO: measure the real value. 200 x 16 x 3.75 = 12000 steps/turn
+  invert: [false, false]   # left, right: flip if a motor turns the wrong way (firmware)
+  # Angle 0 = arm along +X axis. No homing yet.
+
+motion:                # firmware motion planner; per motor, in microsteps (12000 per arm turn)
+  max_velocity: 3000   # [steps/s]   3000 = 90 deg/s at the arm, ~56 rpm at the motor
+  acceleration: 20000  # [steps/s^2] 0 -> max_velocity in 0.15 s, over 225 steps (6.75 deg)
+  max_speed_jump: 200  # [steps/s]   speed change a motor may take at once at a corner (no ramp)
+  queue_size: 32       # Set_motors the firmware buffers for look-ahead (power of 2, 2..128)
+
+connection:
+  link: can            # link selected at start: can | serial | rtt (switch in the Connection card)
+
+can:
+  interface: socketcan
+  channel: can0
+  bitrate: 125000
+  relative: false      # Set_motors carries absolute target steps (true = relative delta)
+
+serial:                # UART straight to the STM32: USART2, PA2 = TX, PA3 = RX, via a 3.3 V USB-UART adapter
+  port: COM1           # Windows: COMx (Device Manager), Linux: /dev/ttyUSB0
+  baudrate: 115200     # also the firmware's USART2 rate
+
+rtt:                   # over the ST-Link (no extra wires)
+  host: 127.0.0.1
+  port: 9090
+  start_server: true   # Connect starts OpenOCD (openocd -f openocd.cfg -f rtt_server.cfg) if it isn't running
+  openocd: ""          # path to openocd; empty = PATH, then the xPack install in %APPDATA%
+  firmware_dir: ../2_Firmware   # where openocd.cfg and rtt_server.cfg are; relative to this file

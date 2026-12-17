@@ -21,7 +21,14 @@ from src.gui.motor_link import CanMotorLink, RttMotorLink, SerialMotorLink, Stre
 from .test_stream_protocol import FW_REPLIES
 
 MOTOR = MotorConfig(steps_per_rev=200, microstepping=16, gear_ratio=3)  # 9600 steps per arm turn
-REQ_ALL = sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True))
+REQ_ALL = sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True, queue=True))
+REQ_QUEUE = sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(queue=True))
+
+
+def status_frame(free: int = 32, received: int = 0, size: int = 32, moving: bool = False) -> bytes:
+    """Status_queue as the firmware sends it (layout pinned in test_stream_protocol.py)."""
+    payload = bytes([free, size]) + received.to_bytes(2, "little") + bytes([int(moving)])
+    return sp.encode_frame(sp.ID_STATUS_QUEUE, payload)
 
 
 def frames_of(data: bytes) -> list[sp.Frame]:
@@ -38,13 +45,126 @@ def test_serial_link_asks_the_robot_then_sends_set_motors():
     try:
         assert link.is_connected
         link.send_motor_angles(math.pi / 2, -math.pi)
-        echoed = link._transport.port.read(64)  # loop:// hands back what was written
+        hello = link._transport.port.read(64)  # loop:// hands back what was written
+        assert link.pending_points == 1  # no Status_queue yet: the point waits
+        link._transport.port.write(status_frame(free=32))  # the robot has room
+        info = link.poll()
+        move = link._transport.port.read(64)
     finally:
         link.close()
     assert not link.is_connected
-    hello, move = frames_of(echoed)
-    assert hello == frames_of(REQ_ALL)[0]  # on connect: firmware, steps, lengths, microstepping
-    assert move == sp.Frame(sp.ID_SET_MOTORS, sp.set_motors_payload(2400, -4800))
+    assert hello == REQ_ALL  # on connect: firmware, steps, lengths, microstepping, queue
+    assert frames_of(move) == [sp.Frame(sp.ID_SET_MOTORS, sp.set_motors_payload(2400, -4800))]
+    assert link.pending_points == 0
+    assert (info.queue_free, info.queue_size, info.moving, info.pending) == (31, 32, False, 0)
+
+
+def open_loop_link() -> SerialMotorLink:
+    link = SerialMotorLink(SerialConfig(port="loop://"), MOTOR)
+    link.open()
+    link._transport.port.read(64)  # drop the connect request
+    return link
+
+
+def sent_set_motors(link) -> list[tuple[int, int]]:
+    frames = frames_of(link._transport.port.read(4096))
+    return [
+        (sp.get_signal(f.payload, 0, 32), sp.get_signal(f.payload, 32, 32))
+        for f in frames
+        if f.msg_id == sp.ID_SET_MOTORS
+    ]
+
+
+def test_points_wait_in_order_while_the_robot_queue_is_full():
+    link = open_loop_link()
+    try:
+        link._transport.port.write(status_frame(free=2))
+        link.poll()
+        for i in range(1, 6):
+            link.send_motor_angles(i * 2 * math.pi / 9600, 0.0)  # 1, 2, ... 5 steps
+        assert sent_set_motors(link) == [(1, 0), (2, 0)]  # room for 2
+        assert link.pending_points == 3
+        assert link.room() == 0
+
+        # The robot planned both and moved one away: 3 free, both received
+        link._transport.port.write(status_frame(free=3, received=2, moving=True))
+        info = link.poll()
+        assert sent_set_motors(link) == [(3, 0), (4, 0), (5, 0)]
+        assert link.pending_points == 0 and info.pending == 0 and info.moving
+    finally:
+        link.close()
+
+
+def test_a_full_robot_is_asked_for_its_queue_until_there_is_room(monkeypatch):
+    link = open_loop_link()
+    try:
+        link._transport.port.write(status_frame(free=0))
+        link.poll()
+        link.send_motor_angles(1.0, 1.0)
+        assert frames_of(link._transport.port.read(64)) == frames_of(REQ_QUEUE)  # answered: ask again at once
+        link.poll()
+        assert link._transport.port.read(64) == b""  # asked 0.2 s ago: wait for the answer
+        monkeypatch.setattr(motor_link, "STATUS_RETRY_S", 0.0)
+        link.poll()
+        assert frames_of(link._transport.port.read(64)) == frames_of(REQ_QUEUE)  # lost answer: ask again
+    finally:
+        link.close()
+
+
+def test_in_flight_count_wraps_with_the_16_bit_counter():
+    link = open_loop_link()
+    try:
+        link._motors_sent = 0xFFFF
+        link._transport.port.write(status_frame(free=4, received=0xFFFF))
+        link.poll()
+        link.send_motor_angles(1.0, 1.0)  # the 65536th Set_motors: our count wraps to 0
+        assert link._motors_sent == 0
+        assert link.room() == 3  # one in flight, also across the wrap
+    finally:
+        link.close()
+
+
+def test_reconnect_takes_over_the_robots_count():
+    """Found on the board: the robot counts Set_motors since *its* reset. After a reconnect the
+    app's count started at 0 again, so 0 - 2 looked like 65534 in flight and nothing was sent."""
+    link = open_loop_link()
+    try:
+        link.send_motor_angles(1.0, 1.0)
+        link._transport.port.read(64)
+        link._transport.port.write(status_frame(free=32, received=2))  # two from an earlier session
+        info = link.poll()
+        assert sent_set_motors(link) == [(link.units.angle_to_steps(1.0),) * 2]
+        assert info.pending == 0 and info.queue_free == 31
+        assert link._motors_sent == 3
+    finally:
+        link.close()
+
+
+def test_same_point_twice_is_sent_once():
+    link = open_loop_link()
+    try:
+        link._transport.port.write(status_frame())
+        link.poll()
+        link.send_motor_angles(1.0, 2.0)
+        link.send_motor_angles(1.0, 2.0)
+        assert len(sent_set_motors(link)) == 1
+    finally:
+        link.close()
+
+
+def test_too_many_waiting_points_are_dropped_with_one_warning(monkeypatch, caplog):
+    monkeypatch.setattr(motor_link, "MAX_PENDING_POINTS", 2)
+    link = open_loop_link()
+    try:
+        for i in range(5):
+            link.send_motor_angles(i * 0.01, 0.0)
+        assert link.pending_points == 2
+        assert caplog.text.count("Robot too slow") == 1
+        link._transport.port.write(status_frame())
+        link.poll()  # all sent: a new overflow would warn again
+        assert link.pending_points == 0 and not link._overflow_logged
+    finally:
+        link.close()
 
 
 def test_keep_alive_asks_for_the_step_counters():
@@ -57,10 +177,11 @@ def test_keep_alive_asks_for_the_step_counters():
         echoed = link._transport.port.read(64)
     finally:
         link.close()
-    assert echoed == sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True))
+    assert echoed == sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True, queue=True))
     link = CanMotorLink(CanConfig(interface="virtual"))
     link.keep_alive()  # CAN: no-op
     assert link.poll() is None
+    assert link.pending_points == 0  # interim CAN: sent at once, no flow control
 
 
 def test_poll_decodes_the_robots_replies():
@@ -132,11 +253,11 @@ def test_rtt_link_talks_both_ways_over_tcp():
         with connection:
             connection.settimeout(1)
             assert connection.recv(64) == REQ_ALL
-            link.send_motor_angles(0.0, 2 * math.pi)
-            assert frames_of(connection.recv(64))[0].payload == sp.set_motors_payload(0, 9600)
-            connection.sendall(FW_REPLIES)
+            link.send_motor_angles(0.0, 2 * math.pi)  # waits for Status_queue
+            connection.sendall(FW_REPLIES + status_frame())
             time.sleep(0.05)
             assert link.poll().firmware == (0, 1)
+            assert frames_of(connection.recv(64))[0].payload == sp.set_motors_payload(0, 9600)
         with pytest.raises(ConnectionError, match="closed the connection"):
             link.poll()  # the server went away
         link.close()

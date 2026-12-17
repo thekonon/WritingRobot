@@ -534,6 +534,13 @@ def test_robot_info_line(window):
     assert label.objectName() == "Mono"
     assert label.text() == "Robot answers · sent 5 · received 4\nfirmware 0.1 · 1/16 step · steps L 12 R 34"
 
+    moving = RobotInfo(5, 4, (0, 2), None, None, 0.1, queue_free=20, queue_size=32, moving=True, pending=7)
+    assert _robot_info_text(moving) == (
+        "Robot answers · sent 5 · received 4\nfirmware 0.2\nqueue 12/32 · 7 waiting in the app · moving"
+    )
+    idle = RobotInfo(5, 4, None, None, None, 0.1, queue_free=32, queue_size=32, moving=False)
+    assert _robot_info_text(idle).endswith("\nqueue 0/32")
+
     window.vm.robotInfoChanged.emit(RobotInfo(9, 4, seconds_since_reply=5.0))
     assert label.objectName() == "ErrorText"
     assert _robot_info_text(RobotInfo(9, 4, seconds_since_reply=5.0)) == "Robot silent for 5 s (sent 9 · received 4)"

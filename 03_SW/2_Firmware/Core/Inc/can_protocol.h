@@ -27,6 +27,7 @@ constexpr uint16_t ID_CONFIG_STEPS     = 100;  ///< MCU -> App
 constexpr uint16_t ID_CONFIG_CUR_STEP  = 101;  ///< MCU -> App
 constexpr uint16_t ID_CONFIG_LENGTHS   = 102;  ///< MCU -> App
 constexpr uint16_t ID_CONFIG_FIRMWARE  = 103;  ///< MCU -> App
+constexpr uint16_t ID_STATUS_QUEUE     = 104;  ///< MCU -> App
 
 /* Signal limits ("Value Range" column = maximum value) ----------------------*/
 constexpr uint8_t  MICROSTEPPING_MAX = 4;       ///< log2 of the divisor, 4 = 1/16
@@ -56,6 +57,7 @@ struct ReqMcu
 	bool curSteps;     ///< bit 1 -> Config_cur_step
 	bool lengths;      ///< bit 2 -> Config_lengths
 	bool firmware;     ///< bit 3 -> Config_firmware
+	bool queue;        ///< bit 4 -> Status_queue
 };
 
 /* Messages MCU -> App -------------------------------------------------------*/
@@ -87,6 +89,16 @@ struct ConfigFirmware
 	uint8_t minor;   ///< 8 bits @ 8
 };
 
+/** Status_queue (ID 104): room in the motion queue, for the app's flow control.
+ *  The app may send (freeSlots - (sent - received)) more Set_motors right now. */
+struct StatusQueue
+{
+	uint8_t freeSlots;    ///< 8 bits @ 0: Set_motors the MCU can take now
+	uint8_t queueSize;    ///< 8 bits @ 8: capacity of the queue
+	uint16_t received;    ///< 16 bits @ 16: Set_motors received since reset, mod 65536
+	bool moving;          ///< 1 bit @ 32: the motors are running
+};
+
 /* Generic signal access (Intel byte order) ----------------------------------*/
 
 /** Read @p length bits starting at bit @p startBit of an 8-byte payload. */
@@ -106,6 +118,7 @@ uint8_t encode(const ConfigSteps &msg, uint8_t data[8]);
 uint8_t encode(const ConfigCurStep &msg, uint8_t data[8]);
 uint8_t encode(const ConfigLengths &msg, uint8_t data[8]);
 uint8_t encode(const ConfigFirmware &msg, uint8_t data[8]);
+uint8_t encode(const StatusQueue &msg, uint8_t data[8]);
 
 } // namespace can_protocol
 

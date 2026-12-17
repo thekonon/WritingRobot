@@ -80,6 +80,17 @@ public:
 	/** Generate the pulses. Call only from the step timer interrupt. */
 	void tick();
 
+	/* Pulses from a step timer with a variable period (step_generator.h) ---------------
+	 * Use instead of tick() / sendSteps() / moveTo():
+	 *   setDirection(fwd)   >= 200 ns before   beginStep()   >= 1 us before   endStep()  */
+
+	/** Raise STEP (the A4988 steps on this edge) and count the step in the current direction.
+	 *  Call only from the step timer interrupt. */
+	void beginStep();
+
+	/** Lower STEP again. */
+	void endStep();
+
 private:
 	void writeDirPin(bool forward);
 

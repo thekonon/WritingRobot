@@ -59,5 +59,6 @@ Answer inline:
 
 ## Reminders (your side)
 
-- Measure the real **gear ratio** and put it in `config.yaml → motor.gear_ratio` (currently the
-  placeholder 3, see Q1 in [09](09_done_proposals.md#answered-questions)).
+- Measure the real **gear ratio** and put it in `0_Settings/settings.yaml → motor.gear_ratio`
+  (currently 3.75, see Q1 in [09](09_done_proposals.md#answered-questions)), then run
+  `python 0_Settings/generate.py` and reflash.

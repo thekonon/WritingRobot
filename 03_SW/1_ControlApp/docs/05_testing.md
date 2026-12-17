@@ -39,7 +39,7 @@ a headless Pi) and provide a session-wide `qapp` fixture.
 | `test_mixins.py` | `RobotCalculationMixin` | atan2 range and error, point-in-circles, circle intersection (incl. no solution) |
 | `test_motor_link.py` | `CanMotorLink` | angles sent over the virtual bus, socketcan-on-Windows hint, bus errors → `ConnectionError` |
 | `test_circle.py` | `Circle` | intersecting, tangent, disjoint, nested, coincident circles |
-| `test_config.py` | `src.config` | defaults, partial override, typos and bad values rejected, repo `config.yaml` loads, immutability |
+| `test_config.py` | `src.config`, `0_Settings/generate.py` | defaults, partial override, typos and bad values rejected, repo `settings.yaml` loads, immutability; `settings.h` matches `settings.yaml`, generator rejects bad values |
 | `test_can_handler.py` | `src.communication.can_handler` | frame layout (B-05), validation, real send over python-can's `virtual` bus |
 | `test_encoding.py` | `src.communication.encoding` | `map_value`, `value_to_hex`, `value_to_hex_2` |
 | `test_datamatrix.py` | `create_c_file.py` | repo CSV valid (with max-value semantics, Q5), `data.c` up to date, 7 kinds of bad rows rejected with their line number |

@@ -21,11 +21,12 @@ constexpr uint8_t bytesFor(uint8_t endBit)
 /* Minimum DLC of each message: highest (start bit + length) in the CSV. */
 constexpr uint8_t DLC_SET_MOTORS      = bytesFor(32 + 32);       // 8
 constexpr uint8_t DLC_SET_STEPS       = bytesFor(0 + 14);        // 2
-constexpr uint8_t DLC_REQ_MCU         = bytesFor(3 + 1);         // 1
+constexpr uint8_t DLC_REQ_MCU         = bytesFor(4 + 1);         // 1
 constexpr uint8_t DLC_CONFIG_STEPS    = bytesFor(3 + 3);         // 1
 constexpr uint8_t DLC_CONFIG_CUR_STEP = bytesFor(14 + 14);       // 4
 constexpr uint8_t DLC_CONFIG_LENGTHS  = bytesFor(48 + 12);       // 8
 constexpr uint8_t DLC_CONFIG_FIRMWARE = bytesFor(8 + 8);         // 2
+constexpr uint8_t DLC_STATUS_QUEUE    = bytesFor(32 + 1);        // 5
 
 uint64_t load(const uint8_t data[8])
 {
@@ -111,6 +112,7 @@ bool decode(const uint8_t *data, uint8_t dlc, ReqMcu &out)
 	out.curSteps   = getSignal(buf, 1, 1) != 0;
 	out.lengths    = getSignal(buf, 2, 1) != 0;
 	out.firmware   = getSignal(buf, 3, 1) != 0;
+	out.queue      = getSignal(buf, 4, 1) != 0;
 	return true;
 }
 
@@ -148,6 +150,16 @@ uint8_t encode(const ConfigFirmware &msg, uint8_t data[8])
 	setSignal(data, 0, 8, msg.major);
 	setSignal(data, 8, 8, msg.minor);
 	return DLC_CONFIG_FIRMWARE;
+}
+
+uint8_t encode(const StatusQueue &msg, uint8_t data[8])
+{
+	memset(data, 0, 8);
+	setSignal(data, 0, 8, msg.freeSlots);
+	setSignal(data, 8, 8, msg.queueSize);
+	setSignal(data, 16, 16, msg.received);
+	setSignal(data, 32, 1, msg.moving ? 1u : 0u);
+	return DLC_STATUS_QUEUE;
 }
 
 } // namespace can_protocol

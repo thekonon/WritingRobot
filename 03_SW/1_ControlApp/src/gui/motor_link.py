@@ -7,6 +7,7 @@ code depends on an abstraction, not on python-can.
 """
 
 import glob
+from collections import deque
 import math
 import os
 import shutil
@@ -33,6 +34,10 @@ class RobotInfo:
     steps: tuple[int, int] | None = None  # Config_cur_step (left, right), 14 bits
     microstepping: tuple[int, int] | None = None  # Config_steps, log2 of the divisor
     seconds_since_reply: float | None = None  # None = no reply yet
+    queue_free: int | None = None  # Status_queue: Set_motors the robot's motion queue can take now
+    queue_size: int | None = None  # Status_queue: capacity of that queue
+    moving: bool | None = None  # Status_queue: the motors are running
+    pending: int = 0  # points waiting in the app for room in the robot's queue
 
 
 class MotorLink(Protocol):
@@ -61,7 +66,12 @@ class MotorLink(Protocol):
         ...
 
     def poll(self) -> RobotInfo | None:
-        """Read what the robot sent. None if this link can't receive (yet)."""
+        """Read what the robot sent and send what it has room for. None if this link can't receive (yet)."""
+        ...
+
+    @property
+    def pending_points(self) -> int:
+        """Points waiting in the app for room in the robot's queue (0 = everything is sent)."""
         ...
 
 
@@ -89,7 +99,7 @@ class CanMotorLink:
         except NotImplementedError as ex:
             raise ConnectionError(
                 "SocketCAN only exists on Linux. To try the app on this PC, "
-                "set can.interface: virtual in config.yaml."
+                "set can.interface: virtual in 0_Settings/settings.yaml."
             ) from ex
         except Exception as ex:  # python-can raises many types (OSError, CanError, ...)
             raise ConnectionError(f"Could not open {self.config.channel}: {ex}") from ex
@@ -109,14 +119,27 @@ class CanMotorLink:
     def poll(self) -> RobotInfo | None:
         return None  # receiving over CAN comes with P-05
 
+    @property
+    def pending_points(self) -> int:
+        return 0  # sent at once: no flow control on the interim CAN link
+
+
+MAX_PENDING_POINTS: int = 20_000  # points the app holds back while the robot's queue is full
+STATUS_RETRY_S: float = 0.2  # ask for Status_queue again if the answer got lost
+COUNTER_MASK: int = 0xFFFF  # Status_queue.received is 16 bits
+
 
 class StreamMotorLink:
     """MotorLink over a byte stream to the STM32, bypassing CAN.
 
     Sends the MotorCAN.csv messages wrapped in stream frames (communication/stream_protocol.py):
     ``Set_motors`` in absolute steps, and ``Req_mcu`` to make the robot answer. On connect it
-    asks for everything (firmware version, microstepping, lengths, steps); every keep-alive asks
-    for the step counters, so poll() shows a live, two-way link. Subclasses open the transport.
+    asks for everything (firmware version, microstepping, lengths, steps, queue); every keep-alive
+    asks for the step counters, so poll() shows a live, two-way link. Subclasses open the transport.
+
+    Flow control: the firmware buffers ``Set_motors`` in a motion queue (look-ahead, smooth
+    motion) and answers every one with ``Status_queue``. Points wait here in order until the
+    robot has room for them; poll() sends them and asks for ``Status_queue`` while waiting.
     """
 
     def __init__(self, motor: MotorConfig) -> None:
@@ -124,6 +147,7 @@ class StreamMotorLink:
         self.logger = get_logger()
         self._transport: Any = None  # write(bytes), read_available() -> bytes, close()
         self._decoder = sp.FrameDecoder()
+        self._outbox: deque[tuple[int, int]] = deque()
         self._reset_info()
 
     def _reset_info(self) -> None:
@@ -133,6 +157,12 @@ class StreamMotorLink:
         self._steps: tuple[int, int] | None = None
         self._microstepping: tuple[int, int] | None = None
         self._last_reply: float | None = None
+        self._queue: sp.QueueStatus | None = None
+        self._motors_sent = 0  # Set_motors sent, mod 65536 (compared with QueueStatus.received)
+        self._status_asked: float | None = None  # when we last asked for Status_queue
+        self._last_queued: tuple[int, int] | None = None
+        self._overflow_logged = False
+        self._outbox.clear()
 
     @property
     def description(self) -> str:
@@ -150,23 +180,52 @@ class StreamMotorLink:
         if transport is not None:
             transport.close()
 
+    @property
+    def pending_points(self) -> int:
+        return len(self._outbox)
+
     def send_motor_angles(self, angle_1: float, angle_2: float) -> None:
+        """Queue a point of the path; it goes out as soon as the robot has room (see poll())."""
         if self._transport is None:
             raise ConnectionError("not connected")
-        payload = sp.set_motors_payload(self.units.angle_to_steps(angle_1), self.units.angle_to_steps(angle_2))
-        self._write(sp.encode_frame(sp.ID_SET_MOTORS, payload))
+        steps = (self.units.angle_to_steps(angle_1), self.units.angle_to_steps(angle_2))
+        if steps == self._last_queued:
+            return  # same step targets: nothing to move, don't use up a queue slot
+        if len(self._outbox) >= MAX_PENDING_POINTS:
+            if not self._overflow_logged:
+                self.logger.warning("Robot too slow: %d points waiting, dropping new ones", len(self._outbox))
+                self._overflow_logged = True
+            return
+        self._outbox.append(steps)
+        self._last_queued = steps
+        self._send_queued()
+
+    def room(self) -> int:
+        """Set_motors the robot can take now: free slots minus what is still on its way."""
+        if self._queue is None:
+            return 0  # wait for the first Status_queue
+        in_flight = (self._motors_sent - self._queue.received) & COUNTER_MASK
+        return max(0, self._queue.free_slots - in_flight)
 
     def keep_alive(self) -> None:
-        """Ask for the step counters: the firmware's LED shows the link, and the reply proves it works."""
+        """Ask for the step counters and the queue: the firmware's LED shows the link, the replies prove it works."""
         if self._transport is not None:
-            self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True)))
+            self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True, queue=True)))
 
     def poll(self) -> RobotInfo | None:
         if self._transport is not None:
             for frame in self._decoder.feed(self._transport.read_available()):
                 self._handle(frame)
+            self._send_queued()
         age = None if self._last_reply is None else time.monotonic() - self._last_reply
-        return RobotInfo(self._sent, self._received, self._firmware, self._steps, self._microstepping, age)
+        queue = self._queue
+        return RobotInfo(
+            self._sent, self._received, self._firmware, self._steps, self._microstepping, age,
+            queue_free=None if queue is None else self.room(),
+            queue_size=None if queue is None else queue.queue_size,
+            moving=None if queue is None else queue.moving,
+            pending=len(self._outbox),
+        )
 
     # --------------------------------------------------------------- internals
     def _connected(self, transport: Any) -> None:
@@ -174,8 +233,26 @@ class StreamMotorLink:
         self._transport = transport
         self._decoder = sp.FrameDecoder()
         self._reset_info()
-        # Ask for everything once: the firmware version proves the robot answers
-        self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True)))
+        # Ask for everything once: the firmware version proves the robot answers, the queue
+        # status lets the first Set_motors go
+        self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True, queue=True)))
+        self._status_asked = time.monotonic()
+
+    def _send_queued(self) -> None:
+        """Send waiting points while the robot has room; otherwise ask how much room it has."""
+        room = self.room()
+        while self._outbox and room > 0:
+            left, right = self._outbox.popleft()
+            self._write(sp.encode_frame(sp.ID_SET_MOTORS, sp.set_motors_payload(left, right)))
+            self._motors_sent = (self._motors_sent + 1) & COUNTER_MASK
+            room -= 1
+        if self._outbox:
+            now = time.monotonic()
+            if self._status_asked is None or now - self._status_asked >= STATUS_RETRY_S:
+                self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(queue=True)))
+                self._status_asked = now
+        else:
+            self._overflow_logged = False
 
     def _write(self, frame: bytes) -> None:
         self._transport.write(frame)
@@ -196,6 +273,14 @@ class StreamMotorLink:
             self._steps = (sp.get_signal(data, 0, 14), sp.get_signal(data, 14, 14))
         elif frame.msg_id == sp.ID_CONFIG_STEPS:
             self._microstepping = (sp.get_signal(data, 0, 3), sp.get_signal(data, 3, 3))
+        elif frame.msg_id == sp.ID_STATUS_QUEUE:
+            status = sp.decode_status_queue(data)
+            if self._queue is None:
+                # The robot counts Set_motors since its reset, not since this Connect. Nothing was
+                # sent before this first answer (room() was 0), so start our count at the robot's.
+                self._motors_sent = status.received
+            self._queue = status
+            self._status_asked = None  # answered: the next wait may ask again at once
 
 
 class _SerialTransport:
@@ -235,7 +320,7 @@ class SerialMotorLink(StreamMotorLink):
             )
         except (serial.SerialException, ValueError) as ex:
             raise ConnectionError(
-                f"Could not open {self.config.port}: {ex}. Check the adapter's port in config.yaml → serial."
+                f"Could not open {self.config.port}: {ex}. Check the adapter's port in settings.yaml → serial."
             ) from ex
         self._connected(_SerialTransport(port))
 
@@ -327,14 +412,14 @@ class RttMotorLink(StreamMotorLink):
             return candidates[-1]  # newest version
         raise ConnectionError(
             "OpenOCD not found. Install it (npx xpm install --global @xpack-dev-tools/openocd@latest) "
-            "or set rtt.openocd in config.yaml."
+            "or set rtt.openocd in 0_Settings/settings.yaml."
         )
 
     def _spawn_server(self, log_path: Path) -> "subprocess.Popen[bytes]":
         firmware = self._firmware_dir()
         for name in ("openocd.cfg", "rtt_server.cfg"):
             if not (firmware / name).exists():
-                raise ConnectionError(f"{name} not found in {firmware}. Check rtt.firmware_dir in config.yaml.")
+                raise ConnectionError(f"{name} not found in {firmware}. Check rtt.firmware_dir in settings.yaml.")
         command = [self._find_openocd(), "-f", "openocd.cfg", "-f", "rtt_server.cfg"]
         self.logger.info("Starting RTT server: %s (in %s)", " ".join(command), firmware)
         with log_path.open("wb") as log:

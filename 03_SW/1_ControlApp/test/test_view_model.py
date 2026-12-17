@@ -12,6 +12,7 @@ class FakeLink:
     """Records what would go over the bus."""
 
     description = "fake"
+    pending_points = 0  # everything sent at once
 
     def __init__(self, fail_open: bool = False) -> None:
         self.fail_open = fail_open
@@ -264,3 +265,66 @@ def test_failing_poll_reports_lost_connection(vm):
     vm.connect_link()
     QTest.qWait(40)
     assert vm.link_state is LinkState.ERROR
+
+
+class QueueingLink(FakeLink):
+    """Like a stream link whose robot queue is full: points wait until poll() finds room."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting: list[tuple[float, float]] = []
+        self.room = 0
+        self.polls = 0
+
+    @property
+    def pending_points(self) -> int:
+        return len(self.waiting)
+
+    def send_motor_angles(self, angle_1: float, angle_2: float) -> None:
+        self.waiting.append((angle_1, angle_2))
+
+    def poll(self):
+        self.polls += 1
+        while self.waiting and self.room:
+            self.sent.append(self.waiting.pop(0))
+            self.room -= 1
+        return f"poll {self.polls}"
+
+
+def test_waiting_points_are_pumped_out_as_the_robot_makes_room(qapp):
+    link = QueueingLink()
+    vm = RobotViewModel(Robot(), link)
+    infos = collect(vm.robotInfoChanged)
+    vm.connect_link()  # sends the pose on screen: it waits for room
+    assert link.pending_points == 1
+    assert vm._pump_timer.isActive()
+    QTest.qWait(60)
+    assert link.polls >= 2 and link.sent == []  # still full: keeps asking
+    link.room = 5
+    QTest.qWait(60)
+    assert link.sent and link.pending_points == 0
+    assert not vm._pump_timer.isActive()  # nothing waits: stop pumping
+    assert infos and infos[-1].startswith("poll")
+
+
+def test_failing_pump_reports_lost_connection(qapp):
+    link = QueueingLink()
+    vm = RobotViewModel(Robot(), link)
+    vm.connect_link()
+
+    def broken():
+        raise ConnectionError("cable pulled")
+
+    link.poll = broken
+    QTest.qWait(60)
+    assert vm.link_state is LinkState.ERROR
+    assert not vm._pump_timer.isActive()
+
+
+def test_disconnect_stops_the_pump(qapp):
+    link = QueueingLink()
+    vm = RobotViewModel(Robot(), link)
+    vm.connect_link()
+    assert vm._pump_timer.isActive()
+    vm.disconnect_link()
+    assert not vm._pump_timer.isActive()

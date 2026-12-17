@@ -203,6 +203,27 @@ open items live in [07_proposals.md](07_proposals.md).
   201 tests, 100 % coverage; firmware frame bytes pinned in `test_stream_protocol.py`. Not yet
   tried on hardware.
 
+### P-20 Smooth motion: look-ahead queue, constant acceleration, shared settings
+- **Status:** `done`
+- **Requested by:** you (2026-12-17): variable timer period, constant acceleration and max velocity
+  as in TCurve, a buffer of the incoming points that looks ahead (keep the speed towards far points,
+  slow down in time for close ones). Your choices: limits **per motor** (option b), flow control by
+  the firmware **reporting free queue slots**, slider moves **queued** like any point (option a),
+  fix the gear ratio, and **all settings in one place, `03_SW/0_Settings`**.
+- **What:** Firmware: `motion_planner` (queue, corner and braking speeds), `step_generator`
+  (per-step accelerate/cruise/brake, Bresenham follower), TIM2 interrupt with variable period,
+  `Set_motors` kept in order, `Status_queue` (ID 104) + `Req_mcu` bit 4, firmware 0.2. App:
+  `StreamMotorLink` holds points until the robot has room, 20 ms pump in the view model, queue in
+  the Connection card. Settings: `0_Settings/settings.yaml` (moved from `1_ControlApp/config.yaml`,
+  plus `motion` and `motor.invert`), `generate.py` → `settings.h`.
+- **Result:** Done 2026-12-17. See [04](04_communication.md#firmware-motion). Gear ratio 3.75 →
+  12000 steps per arm turn on both sides (the firmware still assumed 3). 39 firmware PC tests,
+  239 app tests at 100 % coverage; ARM build 18.5 KB / 32 KB flash, 4.9 KB RAM.
+- **Tried on the board (2026-12-17, motors unplugged):** all cases of `test/hardware_test.py` pass
+  (see [04](04_communication.md#firmware-motion)). Found and fixed on the way: the app's sent-count
+  after a reconnect, RTT polling too slow for short points, the float maths in the step interrupt
+  (56 → 8.4 µs). Now 60 firmware PC tests, 240 app tests. Still to try with motors connected.
+
 ---
 
 ## Answered questions

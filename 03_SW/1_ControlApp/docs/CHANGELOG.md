@@ -3,6 +3,47 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – P-20 tried on the board
+
+- **Hardware test** (`2_Firmware/test/hardware_test.py`, motors unplugged): one 6000-step move takes
+  2.1440 s on the chip (formula + rounding: 2.1437 s); the same move as 100 points, 3 × the queue,
+  takes the same time in one movement; reversal, across 0 (−5, +5), a 400-point circle and 300
+  one-step points all pass, no late timer periods.
+- **Fixed (app):** after a reconnect the app counted its `Set_motors` from 0 while the robot counts
+  since its reset, so it believed 65534 were in flight and sent nothing. It now takes over the
+  robot's count from the first `Status_queue`. Keep-alive also asks for the queue, so the card's
+  "moving" stays current. New regression test.
+- **Faster step interrupt:** integer maths instead of software float (`step_generator.cpp`):
+  `next()` 56 → 8.4 µs, interrupt 62 → 12.9 µs. `max_velocity` is capped at 16 000 steps/s.
+- **Robustness:** if planning ever takes longer than the next delay, the timer restarts at once
+  (counted in `stepDiag.late`) instead of waiting 65 ms. New `stepDiag` diagnostics in `main.cpp`.
+- **RTT:** OpenOCD polls every 5 ms (`rtt_server.cfg`), so short points don't drain the queue.
+- **Tests:** firmware 60 (new `protocol_tests`: CAN payloads, stream frames, a whole link pinned to
+  the app's bytes; planner: integer limits, 3-million-step move, inverted motor). App 240, 100 %.
+
+## 2026-12-17 – Smooth motion and shared settings (P-20)
+
+- **Firmware:** `Set_motors` now go into a look-ahead queue (`motion_planner.h/.cpp`, 32 moves) and
+  run with constant acceleration (`step_generator.h/.cpp`): TIM2 at 1 MHz with a variable period per
+  step, max velocity 3000 steps/s, acceleration 20000 steps/s², corner speed jump 200 steps/s, per
+  motor. Both motors start and arrive together. Towards far points the speed is kept, before close or
+  last points the motors brake in time. Replaces the constant 2000 steps/s `moveTo()` stepping.
+- **Protocol:** `Status_queue` (ID 104: free slots, queue size, received count, moving) answers every
+  `Set_motors`; `Req_mcu` bit 4 asks for it. `MotorCAN.csv` and `data.c` updated (23 signals).
+  Firmware version 0.2.
+- **App:** UART/RTT links keep the points of the path in order and send them as the robot has room
+  (`free − (sent − received)`); a 20 ms pump while points wait; the Connection card shows the queue.
+- **Settings:** new `03_SW/0_Settings/settings.yaml` holds all settings (moved from
+  `1_ControlApp/config.yaml`, which is gone; new sections `motion` and `motor.invert`).
+  `0_Settings/generate.py` writes the firmware's `settings.h`; a test fails while it is stale.
+  `main.py --config` picks another file. Firmware build paths (VS Code extension, CubeIDE) include it.
+- **Fixed:** the gear ratio is 3.75 on both sides now (12000 steps per arm turn); the firmware still
+  used 3 (9600), so its shortest-way logic would have picked wrong targets.
+- **Tests:** firmware `planner_tests` (17) and `comm_tests` (6) next to `motion_tests` (16): all
+  pass. App: 239 tests, 100 % coverage. ARM build 18.5 KB / 32 KB flash, 4.9 KB RAM.
+- **Removed:** the unused TCurve demo in `main.cpp` (`t_max`, `new_period`) and
+  `update_timer_period_us()`.
+
 ## 2026-12-17 – Shortest way across 0 (firmware)
 
 - **Firmware:** `motion::nearestTarget()` (`motion_wrap.h/.cpp`): a wrapped target (0 … 9599) becomes

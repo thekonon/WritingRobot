@@ -23,6 +23,14 @@ FW_REPLIES = bytes.fromhex(
 )
 
 
+def test_status_queue_and_req_mcu_queue_bit():
+    # Payload of firmware encode(StatusQueue{7, 32, 0xBEEF, true}), see 2_Firmware/test/test_comm.cpp
+    status = sp.decode_status_queue(bytes([7, 32, 0xEF, 0xBE, 1]))
+    assert status == sp.QueueStatus(free_slots=7, queue_size=32, received=0xBEEF, moving=True)
+    assert sp.req_mcu_payload(queue=True) == bytes([0x10])
+    assert sp.req_mcu_payload(True, True, True, True, True) == bytes([0x1F])
+
+
 def test_crc8_check_value():
     assert sp.crc8(b"123456789") == 0xF4  # standard CRC-8 (poly 0x07) check value
 

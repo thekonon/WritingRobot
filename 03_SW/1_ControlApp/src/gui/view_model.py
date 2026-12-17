@@ -25,6 +25,7 @@ from .motor_link import MotorLink
 
 SEND_INTERVAL_MS: int = 20  # max. 50 frames/s on the bus, whatever the mouse does
 KEEP_ALIVE_MS: int = 500  # while connected: tells the firmware the link is up (its LED pattern)
+PUMP_MS: int = 20  # while points wait for room in the robot's motion queue: read replies, send more
 TRAIL_MIN_STEP_MM: float = 0.25  # don't store ink points closer than this
 TRAIL_MAX_POINTS: int = 50_000
 CLAMP_ITERATIONS: int = 24  # bisection steps → < 1e-5 of the segment length
@@ -88,6 +89,11 @@ class RobotViewModel(QObject):
         self._keep_alive_timer = QTimer(self)
         self._keep_alive_timer.setInterval(KEEP_ALIVE_MS)
         self._keep_alive_timer.timeout.connect(self._send_keep_alive)
+
+        # Flow control: the robot buffers a path of points; the link holds back what doesn't fit yet
+        self._pump_timer = QTimer(self)
+        self._pump_timer.setInterval(PUMP_MS)
+        self._pump_timer.timeout.connect(self._pump)
 
     # ---------------------------------------------------------------- state
     @property
@@ -193,6 +199,7 @@ class RobotViewModel(QObject):
 
     def disconnect_link(self) -> None:
         self._send_timer.stop()
+        self._pump_timer.stop()
         self._pending_angles = None
         try:
             self.link.close()
@@ -270,6 +277,21 @@ class RobotViewModel(QObject):
         except Exception as ex:
             self.logger.error("Sending failed: %s", ex)
             self._set_link_state(LinkState.ERROR, f"Sending failed: {ex}")
+            return
+        if self.link.pending_points and not self._pump_timer.isActive():
+            self._pump_timer.start()
+
+    def _pump(self) -> None:
+        """Read the robot's replies; the link sends waiting points as its queue frees up."""
+        try:
+            info = self.link.poll()
+        except Exception as ex:
+            self.logger.error("Connection lost: %s", ex)
+            self._set_link_state(LinkState.ERROR, f"Connection lost: {ex}")
+            return
+        self.robotInfoChanged.emit(info)
+        if not self.link.pending_points:
+            self._pump_timer.stop()
 
     def _send_keep_alive(self) -> None:
         try:
@@ -286,6 +308,7 @@ class RobotViewModel(QObject):
             self._keep_alive_timer.start()
         else:
             self._keep_alive_timer.stop()
+            self._pump_timer.stop()
         self._link_state = state
         self.linkStateChanged.emit(state, message)
         if state is not LinkState.CONNECTED:

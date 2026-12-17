@@ -25,6 +25,7 @@ ID_CONFIG_STEPS: int = 100
 ID_CONFIG_CUR_STEP: int = 101
 ID_CONFIG_LENGTHS: int = 102
 ID_CONFIG_FIRMWARE: int = 103
+ID_STATUS_QUEUE: int = 104
 
 UINT32_MASK: int = 0xFFFF_FFFF
 
@@ -98,9 +99,32 @@ def set_motors_payload(steps_1: int, steps_2: int) -> bytes:
 
 
 def req_mcu_payload(microsteps: bool = False, cur_steps: bool = False, lengths: bool = False,
-                    firmware: bool = False) -> bytes:
-    """Req_mcu: one request flag per Config_* message, bits 0..3."""
-    return bytes([int(microsteps) | int(cur_steps) << 1 | int(lengths) << 2 | int(firmware) << 3])
+                    firmware: bool = False, queue: bool = False) -> bytes:
+    """Req_mcu: one request flag per reply message, bits 0..4 (bit 4 = Status_queue)."""
+    return bytes([
+        int(microsteps) | int(cur_steps) << 1 | int(lengths) << 2 | int(firmware) << 3 | int(queue) << 4
+    ])
+
+
+@dataclass(frozen=True)
+class QueueStatus:
+    """Status_queue (ID 104): room in the firmware's motion queue, for flow control.
+
+    The app may send ``free_slots - (sent - received)`` more Set_motors now, where *sent* is
+    its own count of Set_motors and *received* the firmware's (both mod 65536).
+    """
+
+    free_slots: int
+    queue_size: int
+    received: int
+    moving: bool
+
+
+def decode_status_queue(payload: bytes) -> QueueStatus:
+    return QueueStatus(
+        get_signal(payload, 0, 8), get_signal(payload, 8, 8), get_signal(payload, 16, 16),
+        bool(get_signal(payload, 32, 1)),
+    )
 
 
 def get_signal(payload: bytes, start_bit: int, length: int) -> int:

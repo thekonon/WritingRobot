@@ -45,17 +45,22 @@ pip install -r requirements-dev.txt # + pytest, black, flake8, mypy
 python main.py
 ```
 
-## Configuration: `config.yaml`
+## Configuration: `03_SW/0_Settings/settings.yaml`
 
-The settings live in `config.yaml` next to `main.py`. Every key is optional. A missing file
+All settings of the robot live in **one file shared with the firmware**:
+`03_SW/0_Settings/settings.yaml` (see `0_Settings/README.md`). The app reads it at start
+(`python main.py --config other.yaml` picks another file). Every key is optional. A missing file
 or a missing key falls back to the defaults in `src/config.py`. An unknown key or a wrong
-value stops the app with a clear `ValueError`, so typos are caught.
+value stops the app with a clear `ValueError`, so typos are caught. The firmware gets the values
+it needs through the generated `0_Settings/settings.h` (`python 0_Settings/generate.py` after a
+change; a test fails while it is stale).
 
 | Section | Keys | Used by |
 |---------|------|---------|
 | `app` | `title`, `width`, `height`, `theme` (`dark`/`light`) | main window. These are first-start defaults: the last theme and window geometry are remembered (QSettings). |
 | `robot` | `lengths` (l1..l5 mm), `initial_position` (mm) | `Robot` |
-| `motor` | `steps_per_rev` (200), `microstepping` (16), `gear_ratio` (**3, placeholder: measure it**) | `MotorUnits` angle ↔ steps for the UART/RTT links (9600 steps per arm turn) |
+| `motor` | `steps_per_rev` (200), `microstepping` (16), `gear_ratio` (**3.75, still to be measured**), `invert` (left, right) | `MotorUnits` angle ↔ steps for the UART/RTT links (12000 steps per arm turn); firmware: same steps per turn, motor direction |
+| `motion` | `max_velocity` (3000 steps/s), `acceleration` (20000 steps/s²), `max_speed_jump` (200 steps/s), `queue_size` (32) | firmware motion planner, per motor (see [04](04_communication.md#firmware-motion)) |
 | `connection` | `link`: `can` \| `serial` \| `rtt` | link selected at start; switch it in the Connection card |
 | `can` | `interface`, `channel`, `bitrate`, `relative` (false = absolute steps) | `CanMotorLink` → `CANCommunicationHandler` (`relative` is reserved for P-05). Use `interface: virtual` to try Connect on Windows. |
 | `serial` | `port` (`COM3`), `baudrate` (115200) | `SerialMotorLink` (USB-UART adapter on USART2) |
@@ -83,7 +88,7 @@ position, Motors, Motion, Drawing). The status bar shows the pen, the motor angl
 | Save / open a take | *Save…* / *Open…* or **Ctrl+S** / **Ctrl+O**, as `*.motion.json` (default folder `recordings/`). |
 | Recorded path | *Drawing → Recorded path* shows the take as a ghost (solid = ink, dotted = pen-up travel). |
 | Theme | ☀/☾ button or **Ctrl+T** |
-| Connect | *Connect* opens the bus from `config.yaml → can`. Errors are shown in the card. |
+| Connect | *Connect* opens the bus from `settings.yaml → can`. Errors are shown in the card. |
 
 What you see on the canvas:
 - shaded area: where the pen can reach (exact, see [03](03_kinematics.md#workspace))

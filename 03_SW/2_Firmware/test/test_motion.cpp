@@ -2,7 +2,7 @@
  * PC tests of the motion logic around step 0: motion::nearestTarget() (motion_wrap.h)
  * and the real A4988 driver class stepping below 0.
  *
- * Build and run (from 03_SW/2_Firmware/test, see README.md):
+ * Build and run (from 03_SW/2_Firmware/test):
  *   cmake -S . -B build -G "MinGW Makefiles" && cmake --build build && build/motion_tests
  */
 #include "unity.h"
@@ -12,7 +12,7 @@
 
 using motion::nearestTarget;
 
-constexpr int32_t TURN = 200 * 16 * 3;   // steps per arm turn, as in main.cpp (9600)
+constexpr int32_t TURN = 200 * 16 * 3;   // 9600 steps per turn (any size works; the robot now has 12000)
 
 void setUp() {}
 void tearDown() {}
