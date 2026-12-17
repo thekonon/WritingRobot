@@ -13,34 +13,37 @@ open questions at the bottom).
 ## Phase 1 – Correctness & hygiene
 
 ### P-02 Make `set_end_point` atomic and handle unreachable points in the GUI
-- **Status:** `approved`
+- **Status:** `done`
 - **Fixes:** B-01, B-04
 - **What:** Compute the IK into local variables first, and only then commit `_r_m` and the
   angles. In `DrawingWidget`, catch `ValueError` and keep the last valid pose. Optionally
   show the pen tip in red, or a status-bar message, while the mouse is out of reach.
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17. `_solve()` computes the pose without touching state, and `set_end_point` commits on success only. Out of reach: the last pose is kept and a red ✖ marks the mouse.
 
 ### P-03 Remove the angle snap, normalise with 2π
-- **Status:** `approved`
+- **Status:** `done`
 - **Fixes:** B-02, B-03
 - **What:** Remove the `abs(angle) > 0.05` snap and use `% math.tau`. The current expected
   values in `test_robot.py` are approximate (±4 %), so they should still pass. Add a test
   that the left and right tips match to within 1e-6 mm.
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17. Snap removed, `% math.tau`, and values a rounding error below 2π become 0. Tip-closure test on a 5 mm grid.
 
 ### P-07 Make the CAN matrix generator a proper script and fix the CSV
-- **Status:** `approved`
+- **Status:** `done`
 - **Fixes:** B-07, CSV discrepancies 1–2 in [04](04_communication.md#known-discrepancies)
 - **What:** Add a `__main__` guard and paths relative to the script file. Raise an error on
   bad rows instead of skipping them silently. Set `Set_stepps` length 65 → 14 (or tell me
   the intended width) and the range 2³² → 2³²−1.
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17. CSV fixed, generator validates rows (with line numbers) and runs as a script. Also: struct `id` → uint16_t, `max_value`/`value` → uint32_t, `source` → char[11] ("Controller" overflowed char[10]). See Q5 about the Value Range meaning.
 
 ### P-08 Clean up dependencies and project config
-- **Status:** `approved`
+- **Status:** `done`
 - **What:**
   - Convert `requirements.txt` to UTF-8 and keep only runtime deps:
     `PySide6`, `pyqtgraph`, `numpy`, `python-can`.
@@ -51,21 +54,23 @@ open questions at the bottom).
     remove the `sys.path` hacks from the tests.
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17. `requirements.txt` (runtime, UTF-8, incl. PyYAML for P-04), `requirements-dev.txt`, and `pyproject.toml`.
 
 ### P-10 Fill test gaps for `src`
-- **Status:** `approved`
+- **Status:** `done`
 - **What:** Tests for the FK↔IK round trip over a grid of reachable points, for tip closure,
   for robot state after a failed `set_end_point`, and for `get_limits` (non-empty, inside the
   reach circles). Replace the commented-out mock tests.
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17. Found bug B-08 (FK branch), which is covered by a strict xfail test, see P-15.
 
 ---
 
 ## Phase 2 – Consolidate into one app
 
 ### P-01 Retire the legacy `gui/` package
-- **Status:** `approved`
+- **Status:** `done`
 - **What:**
   1. Port into `src/`: the CAN handler (→ `src/communication/`, see P-05), the
      angle/step encoders, and `MotorDial` (→ `src/gui/motor_dial.py`, which is empty today).
@@ -76,9 +81,10 @@ open questions at the bottom).
 - **Why:** one codebase, one set of constants, half the confusion.
 - **Effort:** M
 - **Your notes:**
+- **Result:** Done 2026-12-17. `gui/` deleted. The CAN handler (B-05 fixed, settings from config) and encoders went to `src/communication/`, `MotorDial` to `src/gui/motor_dial.py`, and the .dft to `docs/mechanics/`. The CAN handler was ported as-is apart from the bug fix (still ID 0, degrees); P-05 replaces it.
 
 ### P-04 Single robot configuration source
-- **Status:** `approved`
+- **Status:** `done`
 - **What:** One `RobotConfig` (frozen dataclass: lengths, start point, and later
   steps/rev and microstepping). Option A: keep it in `src/constants.py`. Option B: load it
   from a `config.yaml` next to `main.py`, with fallback to the defaults. The GUI uses
@@ -87,14 +93,16 @@ open questions at the bottom).
 - **Decision needed:** B
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17 (option B). `config.yaml` + `src/config.py`. It also includes your Q1–Q3 answers: `motor.gear_ratio: 3` (placeholder), `can.relative: false`.
 
 ### P-09 GUI tidy-up
-- **Status:** `approved`
+- **Status:** `done`
 - **What:** Rename `self.layout` → `self.main_layout`. Move `show()` to `main.py`. Replace the
   `from ..logger import *` imports with explicit ones. Remove the import-order trap in
   `src/__init__.py`. Write `log.log` to a `logs/` folder.
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17. Log file is now `logs/log.log` (git-ignored).
 
 ### P-11 Canvas usability
 - **Status:** `proposed`
@@ -107,11 +115,26 @@ open questions at the bottom).
 - **Your notes:**
 
 ### P-12 Correct workspace boundary
-- **Status:** `approved`
+- **Status:** `done`
 - **What:** Compute the real singular boundary for any l2 ≠ l4 (the point on segment A→P at
   distance l2 from A, instead of the midpoint). Alternatively, compute the reachable area by
   sampling the plane and shade it.
 - **Effort:** S–M
+- **Your notes:**
+- **Result:** Done 2026-12-17. Exact point on A→C at distance l2. Returned as polylines (no lines bridge the gaps), 720 samples.
+
+### P-15 Make FK and IK agree on the assembly mode (B-08)
+- **Status:** `proposed`
+- **Found by:** P-10 tests
+- **What:** IK always builds the elbows-out pose. FK (`set_motor_angles`) instead picks the
+  circle intersection with the higher y. For ~25 % of reachable points (all at y ≤ 65 mm with
+  default lengths) these are different poses, so FK(IK(M)) ≠ M. Proposed fix: FK computes
+  both intersections and returns the one whose IK reproduces the given motor angles (the
+  elbows-out one). If neither does, it raises `ValueError` ("pose not reachable in this
+  assembly mode"). Remove the xfail marker from `test_forward_inverse_roundtrip_everywhere`.
+- **Why it matters:** the knobs (P-06) use FK. Without the fix, turning a knob near the
+  motors would make the drawing jump to a different pose.
+- **Effort:** S
 - **Your notes:**
 
 ---
@@ -120,7 +143,7 @@ open questions at the bottom).
 
 ### P-05 Communication layer in `src/communication`
 - **Status:** `proposed`
-- **Depends on:** P-07, plus answers to Q1–Q4
+- **Depends on:** P-07 ✅, Q1–Q3 answered (config in place), Q4 leaning to "few points, MCU smooths"; Q5
 - **What:**
   - `CanLink`: opens python-can with the interface taken from config.
     `socketcan`/`can0` on the Pi, and the `virtual` bus on Windows, so the whole
@@ -129,7 +152,9 @@ open questions at the bottom).
     `ip link` setup note in the docs.
   - `protocol.py`: encode/decode the messages from `MotorCAN.csv` (`Set_motors`, `Req_mcu`,
     `Config_*`), using the bit positions in the CSV, so the CSV stays the single source of truth.
-  - `MotorUnits`: radians ↔ steps (steps/rev × microstepping × gear ratio).
+  - `MotorUnits`: radians ↔ steps from `config.motor` (steps/rev × microstepping × gear ratio),
+    absolute or relative per `config.can.relative`.
+  - Replaces the interim `src/communication/can_handler.py` (ID 0, degree encoding).
   - A background RX listener (`can.Notifier`) that emits Qt signals for `Config_*` replies.
 - **Effort:** M
 - **Your notes:**
@@ -162,7 +187,7 @@ open questions at the bottom).
 
 ---
 
-## Open questions (needed for Phase 3)
+## Open questions
 
 Answer inline:
 
@@ -177,3 +202,8 @@ Answer inline:
 - **Q4 – Streaming model:** should the app stream individual points (the MCU's TCurve smooths
   each move), or send whole paths/trajectories later (e.g. for drawing SVGs)?
   - Answer: Thats still open point, but i think i need to send less points due to CAN limitation and do the smooting via TCurve lib in the MCU
+- **Q5 – `Value Range` column in `MotorCAN.csv`:** is it the *number of values* (2^n, as in most
+  rows: 8, 16384, 4096, 2) or the *maximum value* (as in `Config_firmware` = 255, and
+  `Set_motors` = 2³²−1 after P-07)? I'll make all rows consistent once you decide. The C struct field
+  is called `max_value`, which suggests the maximum.
+  - Answer:

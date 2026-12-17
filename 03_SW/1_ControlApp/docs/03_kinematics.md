@@ -16,24 +16,28 @@ drives a 2-link arm, and the two arms meet at the pen tip **M**.
             (0,0)   l5   (l5, 0)
 ```
 
-| Symbol | Code (`src`) | Meaning | Default [mm] |
-|--------|--------------|---------|--------------|
-| l1 | `LENGTHS[0]` | O→A, driven by motor 1 | 100 |
-| l2 | `LENGTHS[1]` | A→M | 100 |
-| l3 | `LENGTHS[2]` | B→C, driven by motor 2 | 100 |
-| l4 | `LENGTHS[3]` | C→M | 100 |
-| l5 | `LENGTHS[4]` | O→B, motor spacing | 50 |
+| Symbol | Code | Meaning | Default [mm] |
+|--------|------|---------|--------------|
+| l1 | `lengths[0]` | O→A, driven by motor 1 | 100 |
+| l2 | `lengths[1]` | A→M | 100 |
+| l3 | `lengths[2]` | B→C, driven by motor 2 | 100 |
+| l4 | `lengths[3]` | C→M | 100 |
+| l5 | `lengths[4]` | O→B, motor spacing | 50 |
+
+The lengths come from `RobotConfig.lengths` (`config.yaml` → `robot.lengths`). All five must be positive.
 
 ## Angle convention
 
 - All angles are **absolute** (measured from the +x axis, counter-clockwise), in **radians**.
 - `_internal_angles = [φ1, φ2, φ3, φ4]` are the directions of links l1, l2, l3, l4.
-- **Motor angles** are `(φ1, φ3)`, returned by `Robot.get_motor_angles()`.
-- Angles are normalised to `[0, 2π)`. The code uses `% 6.28`, which only approximates 2π (see B-03).
+- **Motor angles** are `(φ1, φ3)`, returned by `Robot.get_motor_angles()`. Angle 0 = arm along +X.
+- Angles are normalised to `[0, 2π)` with `% math.tau`. A value a rounding error below 2π
+  becomes 0 (`_normalize_angle`). There is no other rounding.
 
 ## Inverse kinematics: pen tip → angles
 
-Code: `Robot._recalculate()` in `src/mechanics/robot.py`.
+Code: `Robot._solve()` in `src/mechanics/robot.py`. It is a pure function: it returns
+`(end_point, angles)` and does not touch the robot.
 
 **Left arm**, with r = |M|, γ = atan2(y_m, x_m):
 
@@ -50,41 +54,48 @@ Code: `Robot._recalculate()` in `src/mechanics/robot.py`.
 This is the "elbows-out" (Λ-shaped) configuration. Flipping the sign of α or α' gives
 one of the other 3 solutions.
 
-If the point is out of reach (r > l1+l2, or r' > l3+l4, or too close to the base),
-`law_of_cosine_angle` raises `ValueError("Triangle inequality is not met")`.
-
-After computing, the code (a) **snaps every angle with |φ| < 0.05 rad to 0** and
-(b) wraps it with `% 6.28`. Step (a) is a bug: it moves the drawn arm by up to **~7.9 mm**
-(measured, B-02).
+If the point is out of reach, `law_of_cosine_angle` raises `ValueError`.
+`set_end_point()` calls `_solve()` first and only commits the result if it succeeds, so **a failed
+call never changes the robot's state**.
 
 ## Forward kinematics: motor angles → pen tip
 
-Code: `Robot.set_motor_angles(angle_1, angle_2)` → `_calculate_end_point`.
+Code: `Robot.set_motor_angles(angle_1, angle_2)` → `_calculate_end_point` → `set_end_point`.
 
 - A = (l1·cos φ1, l1·sin φ1), C = (l5 + l3·cos φ3, l3·sin φ3)
 - M = the intersection of circle(A, l2) and circle(C, l4). The **higher-y** solution is chosen
   (`mixins.find_circle_intersections`).
-- IK then runs again to fill in φ2 and φ4.
+- Passing `None` for a motor keeps its current angle. An unreachable combination raises
+  `ValueError` and leaves the state unchanged.
 
-A round trip was checked: FK(IK(25, 150)) = (25.0, 150.0).
+**Known limitation (B-08):** FK(IK(M)) == M only holds when the elbows-out IK pose also has M
+as the higher-y intersection. That is true in the working area (all tested points with
+y ≥ 70 mm), but fails for about 25 % of reachable points near and below the motor axis
+(y ≤ 65 mm with the default lengths). A simple "left of A→C" rule doesn't fix it either.
+FK and IK need one shared definition of the assembly mode, see P-15.
 
 ## Drawing points
 
-`Robot.get_points()` returns `(O, A, M_left, B, C, M_right)`. It logs a warning when
-the two arm tips `M_left` and `M_right` differ by more than 1e-8 mm². With correct IK the
-two tips always coincide, so any warning comes from the angle snapping (B-02).
+`Robot.get_points()` returns `(O, A, M_left, B, C, M_right)`. If the two arm tips are more
+than 1e-6 mm apart, it logs a warning. Tests check this never happens.
 
 ## Workspace
 
 - The dashed circles in the GUI are the simple reach limits: |M| ≤ l1+l2 and |M−B| ≤ l3+l4.
-- `Robot.get_limits()` traces a second curve. For φ1 sampled in 0…6.27 rad, it intersects
-  circle(A, l2+l4) with circle(B, l3), takes the upper point P, and stores the midpoint
-  of A and P. That is the pen position when **l2 and l4 are collinear** (a singular pose),
-  **but only when l2 == l4**. The midpoint is not the correct point for other lengths (see P-12).
+- `Robot.get_limits(samples=720)` traces the **singular boundary**, where l2 and l4 are
+  collinear. For φ1 sampled over a full turn:
+  1. A = (l1 cos φ1, l1 sin φ1)
+  2. C = the upper intersection of circle(A, l2+l4) and circle(B, l3)
+  3. M = A + l2/(l2+l4) · (C − A), i.e. on segment A→C at distance l2 from A
+
+  This is correct for any l2, l4. The old code used the midpoint, which was right only for l2 == l4.
+  The result is a list of polylines. The curve breaks where no solution exists, and it is
+  joined across φ1 = 0/2π.
 - Not modelled: collisions between links, motor angle limits, and the solution branch
   flipping when the arms pass through a singular pose.
 
-## Legacy `gui/` differences
+## Motor units
 
-`gui/mechanics/robot.py` uses the same IK formulas. It exposes the angles as `phi`
-properties without the 0.05 snap and wraps with `% (2*math.pi)`. Its `set_phi_2` is a stub.
+Steps are not used yet. `config.yaml → motor` already holds `steps_per_rev` (200),
+`microstepping` (16) and `gear_ratio` (3, placeholder). The planned conversion (P-05) is
+`steps = φ / 2π · steps_per_rev · microstepping · gear_ratio`.

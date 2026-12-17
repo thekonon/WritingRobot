@@ -1,108 +1,179 @@
-import os
-import sys
-import pytest
 import math
-from unittest.mock import patch
 
-current_dir = os.path.dirname(os.path.abspath(__file__))
-root_dir = os.path.abspath(os.path.join(current_dir, '..'))
-sys.path.append(root_dir)
+import pytest
 
+from src.config import RobotConfig
+from src.mechanics.circle import Circle
 from src.mechanics.robot import Robot
 
-@pytest.fixture
-def robot_instance():
-    # Fixture to create a Robot instance with default settings
-    lengths = (90, 100, 110, 120, 50)
-    initial_position = (50, 100.0)
-    return Robot(lengths=lengths, initial_position=initial_position)
 
-def test_property_assigments_r_m():
-    robot = Robot(lengths=(100, 100, 100, 100, 50))
+def make_robot(lengths=(100, 100, 100, 100, 50), initial_position=(25, 150)) -> Robot:
+    return Robot(RobotConfig(lengths=lengths, initial_position=initial_position))
+
+
+def reachable_grid(robot: Robot, step: int = 5):
+    """All grid points (step mm) the robot can reach."""
+    points = []
+    for x in range(-150, 201, step):
+        for y in range(-50, 201, step):
+            try:
+                robot._solve((x, y))
+            except ValueError:
+                continue
+            points.append((float(x), float(y)))
+    return points
+
+
+def test_default_config_is_used():
+    robot = Robot()
+    assert robot.lengths == RobotConfig().lengths
+    assert robot.get_end_point() == RobotConfig().initial_position
+
+
+def test_set_end_point():
+    robot = make_robot()
     robot.set_end_point([100, 100])
     assert robot.get_end_point() == (100, 100)
-    
-def test_property_assigments_lengths():
-    robot = Robot(lengths=(80, 90, 100, 110, 50))
-    assert robot.settings.LENGTHS == (80, 90, 100, 110, 50)
+
+
+def test_lengths_from_config():
+    robot = make_robot(lengths=(80, 90, 100, 110, 50))
+    assert robot.lengths == (80, 90, 100, 110, 50)
+
 
 @pytest.mark.parametrize(
-    "lenghts, end_points, expected_result, raises_exception", 
+    "lengths, end_point, expected",
     [
-        # Valid cases
-        ((100, 100, 100, 100, 50), [100, 100],  [1.57, 0.00, 0.13, 2.08], False),  # Test 0
-        ((100, 100, 100, 100, 50), [25, 150],   [2.11, 0.70, 1.02, 2.44], False),  # Test 1
-        ((100, 100, 100, 50, 50),  [42.5, 135], [2.00, 0.48, 1.32, 2.27], False),  # Test 2
-        ((80, 100, 100, 50, 50),   [42.5, 135], [2.00, 0.7, 1.30, 2.3],  False),  # Test 3
-        ((90, 100, 110, 120, 50),  [25, 10],    [2.2,  5.6,  0.9, 3.8],  False),  # Test 4
-        ((90, 100, 110, 120, 50),  [25, -10],   [1.4,  4.8,  1.7, 4.6],  False),  # Test 5
-        ((90, 100, 110, 120, 50),  [-10, -10],  [6.22, 3.2, 1.84, 4.35], False),  # Test 6
-
-        # Edge cases
-        # 1. Minimum Reach (All lengths zero)
-        ((0, 0, 0, 0, 0), [0, 0], [0, 0, 0, 0], True),                           # Test 7
-        # 2. Maximum Reach (Beyond possible reach)
-        ((100, 100, 100, 100, 50), [500, 500], None, True),                      # Test 8
-        # 3. Invalid lengths (negative lengths)
-        ((-100, 100, 100, 100, 50), [100, 100], None, True),                     # Test 9
-        # 4. Invalid end points (outside possible range)
-        ((100, 100, 100, 100, 50), [1000, 1000], None, True),                    # Test 10
-    ])
-def test_calculate_angles(lenghts, end_points, expected_result, raises_exception):
-    if raises_exception:
-        with pytest.raises(ValueError):
-            robot = Robot(lengths=lenghts, initial_position=end_points)
-    else:
-        robot = Robot(lengths=lenghts, initial_position=end_points)
-        assert pytest.approx(robot._internal_angles, rel=0.04) == expected_result
-        
-# def test_set_motor_angles_valid_floats(robot_instance):
-#     robot_instance.set_motor_angles(2.196178244710251, 0.9211712501423452)
-#     assert robot_instance.get_end_point() == (25, 10)
+        ((100, 100, 100, 100, 50), [100, 100], [1.57, 0.00, 0.13, 2.08]),
+        ((100, 100, 100, 100, 50), [25, 150], [2.11, 0.70, 1.02, 2.44]),
+        ((100, 100, 100, 50, 50), [42.5, 135], [2.00, 0.48, 1.32, 2.27]),
+        ((80, 100, 100, 50, 50), [42.5, 135], [2.00, 0.7, 1.30, 2.3]),
+        ((90, 100, 110, 120, 50), [25, 10], [2.2, 5.6, 0.9, 3.8]),
+        ((90, 100, 110, 120, 50), [25, -10], [1.4, 4.8, 1.7, 4.6]),
+        ((90, 100, 110, 120, 50), [-10, -10], [6.22, 3.2, 1.84, 4.35]),
+    ],
+)
+def test_calculate_angles(lengths, end_point, expected):
+    robot = make_robot(lengths, end_point)
+    assert pytest.approx(robot._internal_angles, rel=0.04, abs=1e-9) == expected
 
 
+@pytest.mark.parametrize(
+    "lengths, end_point",
+    [
+        ((0, 0, 0, 0, 0), (0, 0)),  # zero lengths
+        ((-100, 100, 100, 100, 50), (100, 100)),  # negative length
+        ((100, 100, 100, 100), (100, 100)),  # missing length
+    ],
+)
+def test_invalid_config_raises(lengths, end_point):
+    with pytest.raises(ValueError):
+        make_robot(lengths, end_point)
 
 
+@pytest.mark.parametrize("end_point", [(500, 500), (1000, 1000), (0, 0)])
+def test_unreachable_initial_position_raises(end_point):
+    with pytest.raises(ValueError):
+        make_robot(initial_position=end_point)
 
 
+def test_angles_are_normalised():
+    robot = make_robot()
+    for point in reachable_grid(robot, step=10):
+        robot.set_end_point(point)
+        assert all(0 <= angle < math.tau for angle in robot._internal_angles)
 
 
+def test_failed_set_end_point_keeps_state():
+    """B-01: an unreachable point must not change the robot."""
+    robot = make_robot()
+    end_point = robot.get_end_point()
+    angles = list(robot._internal_angles)
+    with pytest.raises(ValueError):
+        robot.set_end_point([500, 500])
+    assert robot.get_end_point() == end_point
+    assert robot._internal_angles == angles
 
 
-"""
-def test_set_motor_angles_valid_ints(robot_instance):
-    with patch.object(robot_instance, '_calculate_end_point', return_value=[2.0, 3.0]) as mock_calc:
-        robot_instance.set_motor_angles(2.196178244710251, 0.9211712501423452)
-        mock_calc.assert_called_once_with(1, 2)
-        assert robot_instance.get_end_point() == (25, 10)
+@pytest.mark.parametrize("lengths", [(100, 100, 100, 100, 50), (80, 90, 100, 110, 50)])
+def test_arm_tips_meet(lengths):
+    """B-02: left and right arm tips coincide for every reachable point."""
+    robot = make_robot(lengths, (25, 120))
+    for point in reachable_grid(robot):
+        robot.set_end_point(point)
+        points = robot.get_points()
+        assert math.dist(points[2], points[5]) < 1e-6
+        assert math.dist(points[2], point) < 1e-6
 
 
-def test_set_motor_angles_one_none(robot_instance):
-    with patch.object(robot_instance, '_calculate_end_point', return_value=[2.0, 3.0]) as mock_calc:
-        robot_instance.set_motor_angles(None, 1.0)
-        mock_calc.assert_called_once_with(robot_instance._internal_angles[0], 1.0)
-        assert robot_instance.get_end_point() == (2.0, 3.0)
+def _roundtrip(lengths, min_y):
+    robot = make_robot(lengths, (25, 120))
+    for point in reachable_grid(robot):
+        if point[1] < min_y:
+            continue
+        robot.set_end_point(point)
+        motor_1, motor_2 = robot.get_motor_angles()
+        robot.set_motor_angles(motor_1, motor_2)
+        assert math.dist(robot.get_end_point(), point) < 1e-6, point
 
 
-def test_set_motor_angles_both_none(robot_instance):
-    with patch.object(robot_instance, '_calculate_end_point', return_value=[2.0, 3.0]) as mock_calc:
-        robot_instance.set_motor_angles(None, None)
-        mock_calc.assert_called_once_with(robot_instance._internal_angles[0], robot_instance._internal_angles[2])
-        assert robot_instance.get_end_point() == (2.0, 3.0)
+@pytest.mark.parametrize("lengths", [(100, 100, 100, 100, 50), (80, 90, 100, 110, 50)])
+def test_forward_inverse_roundtrip_working_area(lengths):
+    _roundtrip(lengths, min_y=70)
 
 
-def test_set_motor_angles_invalid_first_argument(robot_instance):
-    with pytest.raises(ValueError, match="First input argument must be float / int"):
-        robot_instance.set_motor_angles("invalid", 1.0)
+@pytest.mark.xfail(strict=True, reason="B-08: FK picks the higher-y solution, IK may not (P-15)")
+@pytest.mark.parametrize("lengths", [(100, 100, 100, 100, 50), (80, 90, 100, 110, 50)])
+def test_forward_inverse_roundtrip_everywhere(lengths):
+    _roundtrip(lengths, min_y=-math.inf)
 
 
-def test_set_motor_angles_invalid_second_argument(robot_instance):
-    with pytest.raises(ValueError, match="Second input argument must be float / int"):
-        robot_instance.set_motor_angles(1.0, "invalid")
+def test_set_motor_angles_none_keeps_angle():
+    robot = make_robot()
+    motor_1, motor_2 = robot.get_motor_angles()
+    robot.set_motor_angles(None, None)
+    assert robot.get_motor_angles() == pytest.approx((motor_1, motor_2))
+    robot.set_motor_angles(motor_1 + 0.05, None)
+    assert robot.get_motor_angles() == pytest.approx((motor_1 + 0.05, motor_2))
 
 
-def test_set_motor_angles_invalid_both_arguments(robot_instance):
-    with pytest.raises(ValueError, match="First input argument must be float / int"):
-        robot_instance.set_motor_angles("invalid", "invalid")
-        
-        """
+@pytest.mark.parametrize("args", [("invalid", 1.0), (1.0, "invalid"), ("a", "b")])
+def test_set_motor_angles_invalid_type(args):
+    robot = make_robot()
+    with pytest.raises(ValueError, match="must be float / int / None"):
+        robot.set_motor_angles(*args)
+
+
+def test_set_motor_angles_unreachable_keeps_state():
+    robot = make_robot()
+    end_point = robot.get_end_point()
+    with pytest.raises(ValueError):
+        robot.set_motor_angles(math.pi, 0)  # elbows 250 mm apart, arms reach 200 mm
+    assert robot.get_end_point() == end_point
+
+
+@pytest.mark.parametrize("lengths", [(100, 100, 100, 100, 50), (80, 90, 100, 110, 50)])
+def test_limits_are_singular_poses_inside_reach(lengths):
+    """P-12: each limit point has l2 and l4 collinear and lies inside both reach circles."""
+    robot = make_robot(lengths, (25, 120))
+    l1, l2, l3, l4, l5 = lengths
+    segments = robot.get_limits()
+    assert segments and all(segments)
+    for segment in segments:
+        for point in segment:
+            assert math.hypot(*point) <= l1 + l2 + 1e-9
+            assert math.hypot(point[0] - l5, point[1]) <= l3 + l4 + 1e-9
+            # Find elbow A (|A| = l1, |M - A| = l2); extending A→M by l4 must land
+            # on elbow C's circle around B (radius l3), i.e. l2 and l4 are collinear.
+            candidates = Circle((0, 0), l1).intersection(Circle(point, l2))
+            assert any(
+                abs(
+                    math.hypot(
+                        a[0] + (point[0] - a[0]) * (l2 + l4) / l2 - l5,
+                        a[1] + (point[1] - a[1]) * (l2 + l4) / l2,
+                    )
+                    - l3
+                )
+                < 1e-6
+                for a in candidates
+            )

@@ -1,5 +1,19 @@
-from typing import List
+"""Generate data.c from the CAN message matrix MotorCAN.csv.
+
+Usage (from anywhere):  python src/datamatrix/create_c_file.py
+"""
+
+import csv
 from dataclasses import dataclass
+from pathlib import Path
+
+HERE: Path = Path(__file__).resolve().parent
+DEFAULT_CSV: Path = HERE / "MotorCAN.csv"
+DEFAULT_OUTPUT: Path = HERE / "data.c"
+
+CAN_FRAME_BITS: int = 64
+COLUMNS: int = 10
+
 
 @dataclass
 class Signal:
@@ -14,65 +28,84 @@ class Signal:
     source: str = ""
     description: str = ""
 
-class KMatrix:
-    def __init__(self):
-        self.KMatrix_path: str = "src/datamatrix/MotorCAN.csv"
-        self.KMatrix_export: str = "src/datamatrix/data.c"
-        self.signals: List[Signal] = []
-        self.process_data()
-
-    def load_data(self):
-        with open(self.KMatrix_path) as file:
-            return list(file)
-        
-    def process_data(self):
-        self.data = self.load_data()
-        for line in self.data[1:]:  # Skip the header
-            split = line.strip().split(",")
-            if len(split) == 10:  # Ensure there are exactly 10 columns
-                signal = Signal(
-                    msg_name=split[0],
-                    signal_name=split[1],
-                    ID=int(split[2]),
-                    unit=split[3],
-                    length=int(split[4]),  # Length in bits
-                    start_bit=int(split[5]),
-                    value_range=int(split[6]),
-                    init_value=int(split[7]),
-                    source=split[8],
-                    description=split[9]
-                )
-                self.signals.append(signal)
-
-    def export_data(self):
-        with open(self.KMatrix_export, "w") as file:
-            # Write the struct definition
-            file.write(
-                "struct Config {\n"
-                "    char category[20];  // Example: \"Config_steps\"\n"
-                "    char name[20];      // Example: \"Microstepping_M1\"\n"
-                "    uint8_t id;         // Example: 100\n"
-                "    char unit[5];       // Example: \"/\"\n"
-                "    uint8_t length;     // Example: 3\n"
-                "    uint8_t offset;     // Example: 0\n"
-                "    uint16_t max_value; // Example: 8\n"
-                "    uint16_t value;     // Example: 8\n"
-                "    char source[10];    // Example: \"MCU\"\n"
-                "};\n\n"
+    def validate(self) -> None:
+        if not 1 <= self.length <= CAN_FRAME_BITS:
+            raise ValueError(f"length {self.length} not in 1..{CAN_FRAME_BITS}")
+        if self.start_bit < 0 or self.start_bit + self.length > CAN_FRAME_BITS:
+            raise ValueError(
+                f"bits {self.start_bit}..{self.start_bit + self.length - 1} do not fit a CAN frame"
             )
+        if not 0 < self.value_range <= 2**self.length:
+            raise ValueError(f"value range {self.value_range} does not fit {self.length} bits")
+        if not 0 <= self.init_value <= self.value_range:
+            raise ValueError(f"initial value {self.init_value} outside value range")
+        if not 0 <= self.ID <= 0x7FF:
+            raise ValueError(f"ID {self.ID} is not a standard 11-bit CAN ID")
 
-            # Write the header of the C array
-            file.write("Config config_table[] = {\n")
-            
-            # Iterate over signals and write each entry
-            for signal in self.signals:
-                file.write(f'    {{"{signal.msg_name}", "{signal.signal_name}", {signal.ID}, "{signal.unit}", '
-                           f'{signal.length}, {signal.start_bit}, {signal.value_range}, {signal.init_value}, '
-                           f'"{signal.source}"}},\n')
 
-            # Close the array declaration
+class KMatrix:
+    def __init__(self, csv_path: Path = DEFAULT_CSV) -> None:
+        self.csv_path: Path = Path(csv_path)
+        self.signals: list[Signal] = self.load_signals()
+
+    def load_signals(self) -> list[Signal]:
+        """Parse the CSV; raise ValueError naming the line of any bad row."""
+        signals: list[Signal] = []
+        with self.csv_path.open(newline="", encoding="utf-8") as file:
+            rows = csv.reader(file)
+            next(rows, None)  # header
+            for line_no, row in enumerate(rows, start=2):
+                if not any(cell.strip() for cell in row):
+                    continue  # blank line
+                try:
+                    if len(row) != COLUMNS:
+                        raise ValueError(f"expected {COLUMNS} columns, got {len(row)}")
+                    signal = Signal(
+                        msg_name=row[0],
+                        signal_name=row[1],
+                        ID=int(row[2]),
+                        unit=row[3],
+                        length=int(row[4]),
+                        start_bit=int(row[5]),
+                        value_range=int(row[6]),
+                        init_value=int(row[7]),
+                        source=row[8],
+                        description=row[9],
+                    )
+                    signal.validate()
+                except ValueError as ex:
+                    raise ValueError(f"{self.csv_path.name}:{line_no}: {ex}") from ex
+                signals.append(signal)
+        return signals
+
+    def export_data(self, output_path: Path = DEFAULT_OUTPUT) -> None:
+        with Path(output_path).open("w", encoding="utf-8", newline="\n") as file:
+            file.write(
+                "// Generated by src/datamatrix/create_c_file.py from MotorCAN.csv - do not edit.\n"
+                "#include <stdint.h>\n\n"
+                "struct Config {\n"
+                "    char category[20];   // Example: \"Config_steps\"\n"
+                "    char name[20];       // Example: \"Microstepping_M1\"\n"
+                "    uint16_t id;         // Example: 100\n"
+                "    char unit[5];        // Example: \"/\"\n"
+                "    uint8_t length;      // Example: 3\n"
+                "    uint8_t offset;      // Example: 0\n"
+                "    uint32_t max_value;  // Example: 8\n"
+                "    uint32_t value;      // Example: 8\n"
+                "    char source[11];     // Example: \"MCU\"\n"
+                "};\n\n"
+                "struct Config config_table[] = {\n"
+            )
+            for s in self.signals:
+                file.write(
+                    f'    {{"{s.msg_name}", "{s.signal_name}", {s.ID}, "{s.unit}", '
+                    f"{s.length}, {s.start_bit}, {s.value_range}u, {s.init_value}u, "
+                    f'"{s.source}"}},\n'
+                )
             file.write("};\n")
 
-# Example usage
-matrix = KMatrix()
-matrix.export_data()
+
+if __name__ == "__main__":
+    matrix = KMatrix()
+    matrix.export_data()
+    print(f"Wrote {len(matrix.signals)} signals to {DEFAULT_OUTPUT}")

@@ -1,22 +1,24 @@
 import logging
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QGraphicsScene
-from PySide6.QtCore import Qt
-import pyqtgraph as pg
-from PySide6.QtCore import QPoint
+
 import numpy as np
-from .. import Robot
-from ..logger import *
+import pyqtgraph as pg
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtWidgets import QGraphicsScene, QVBoxLayout, QWidget
+
+from ..logger import get_logger
+from ..mechanics.robot import Point, Robot
 
 
 class DrawingWidget(QWidget):
-    def __init__(self, parent=None):
-        self.logger: logging.Logger = get_logger()
-        self.logger.info("Drawing object beeing created")
+    """Canvas showing the robot. Left click toggles follow mode: the pen tip follows the mouse."""
 
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(200, 200)  # Set a minimum size for the drawing widget
+        self.logger: logging.Logger = get_logger()
+        self.logger.info("Drawing object being created")
 
-        # Create a PlotWidget from PyQtGraph
+        self.setMinimumSize(200, 200)
+
         self.plot_widget = pg.PlotWidget(background="White")
         self.plot_widget.setLabel("left", "Y")
         self.plot_widget.setLabel("bottom", "X")
@@ -25,162 +27,118 @@ class DrawingWidget(QWidget):
         self.plot_widget.setYRange(-50, 300)
         self.plot_widget.setMouseEnabled(x=False, y=False)
 
-        # Set up layout and add the PlotWidget
         layout = QVBoxLayout(self)
         layout.addWidget(self.plot_widget)
-        self.setLayout(layout)
 
-        # Hold references to plot items
-        self.lines = []
-        self.circles = []
+        # Items redrawn on every pose change
+        self.dynamic_items: list[pg.GraphicsObject] = []
 
+        self.robot: Robot | None = None
         self.is_mouse_pressed = False
         scene: QGraphicsScene = self.plot_widget.scene()
-        scene.sigMouseMoved.connect(  # pyright: ignore[reportAttributeAccessIssue]
-            self.on_mouse_dragged
-        )
-        scene.sigMouseClicked.connect(  # pyright: ignore[reportAttributeAccessIssue]
-            self.on_mouse_pressed
-        )
+        scene.sigMouseMoved.connect(self.on_mouse_dragged)  # pyright: ignore[reportAttributeAccessIssue]
+        scene.sigMouseClicked.connect(self.on_mouse_pressed)  # pyright: ignore[reportAttributeAccessIssue]
 
-        self.limits = None
-
-    def set_robot(self, robot: Robot):
-        self.robot: Robot = robot
+    def set_robot(self, robot: Robot) -> None:
+        self.robot = robot
         self._draw_limits()
 
-    def draw_robot(self):
+    def draw_robot(self, unreachable_target: Point | None = None) -> None:
+        """Draw the robot; mark an unreachable mouse target with a red cross."""
+        assert self.robot is not None, "set_robot() must be called first"
         self._clear_plot()
-
-        points: list = [QPoint(*point) for point in self.robot.get_points()]
+        lengths = self.robot.lengths
+        points = self.robot.get_points()
 
         self.plot_line(points[0], points[1], {})
         self.plot_line(points[1], points[2], {})
         self.plot_line(points[3], points[4], {})
         self.plot_line(points[4], points[5], {})
 
-        self.plot_circle(QPoint(0, 0), self.robot.settings.LENGTHS[0], {})
-        self.plot_circle(
-            QPoint(self.robot.settings.LENGTHS[4], 0),
-            self.robot.settings.LENGTHS[2],
-            {},
-        )
+        # Paths of the two elbows
+        self.plot_circle((0, 0), lengths[0], {})
+        self.plot_circle((lengths[4], 0), lengths[2], {})
 
-    def _draw_limits(self):
-        if self.limits == None:
-            self.limits = [QPoint(*point) for point in self.robot.get_limits()]
+        if unreachable_target is not None:
+            marker = pg.ScatterPlotItem(
+                [unreachable_target[0]], [unreachable_target[1]],
+                symbol="x", size=14, pen=pg.mkPen("red", width=2), brush="red",
+            )
+            self.plot_widget.addItem(marker)
+            self.dynamic_items.append(marker)
 
-        for i in range(len(self.limits) - 1):
-            self.plot_line(self.limits[i], self.limits[i + 1], {}, add_to_lines=False)
+    def _draw_limits(self) -> None:
+        """Static items: singular boundary and reach circles of both arms."""
+        assert self.robot is not None
+        lengths = self.robot.lengths
+        for segment in self.robot.get_limits():
+            xs, ys = zip(*segment)
+            self.plot_widget.addItem(pg.PlotDataItem(list(xs), list(ys), pen=pg.mkPen("red", width=2)))
 
-        self.plot_circle(
-            QPoint(0, 0),
-            self.robot.settings.LENGTHS[0] + self.robot.settings.LENGTHS[1],
-            {"dash": [5, 5]},
-        )
-        self.plot_circle(
-            QPoint(self.robot.settings.LENGTHS[4], 0),
-            self.robot.settings.LENGTHS[2] + self.robot.settings.LENGTHS[3],
-            {"dash": [30, 30]},
-        )
+        self.plot_circle((0, 0), lengths[0] + lengths[1], {"dash": [5, 5]}, dynamic=False)
+        self.plot_circle((lengths[4], 0), lengths[2] + lengths[3], {"dash": [30, 30]}, dynamic=False)
 
-    def plot_line(
-        self,
-        start_point: QPoint,
-        end_point: QPoint,
-        line_settings: dict,
-        add_to_lines=True,
-    ):
+    def plot_line(self, start: Point, end: Point, line_settings: dict, dynamic: bool = True) -> None:
         """Add a line to be drawn."""
-        # Convert QPoint to tuples
-        start = (start_point.x(), start_point.y())
-        end = (end_point.x(), end_point.y())
-
-        # Create the line plot
-        pen_color = line_settings.get("color", "red")
-        pen_width = line_settings.get("width", 2)
-        pen = pg.mkPen(color=pen_color, width=pen_width)
+        pen = pg.mkPen(color=line_settings.get("color", "red"), width=line_settings.get("width", 2))
         line = pg.PlotDataItem([start[0], end[0]], [start[1], end[1]], pen=pen)
-
-        # Add to plot
         self.plot_widget.addItem(line)
-        if add_to_lines:
-            self.lines.append(line)
+        if dynamic:
+            self.dynamic_items.append(line)
 
     def plot_circle(
         self,
-        mid_point: QPoint,
-        radius: int,
+        center: Point,
+        radius: float,
         line_settings: dict,
         starting_angle: float = 0,
-        ending_angle=2 * np.pi,
-        add_to_circles=True,
-    ):
+        ending_angle: float = 2 * np.pi,
+        dynamic: bool = True,
+    ) -> None:
         """Add a circle to be drawn."""
-        # Convert QPoint to tuple
-        center = (mid_point.x(), mid_point.y())
-
-        # Create the pen with pyqtgraph directly
         pen_color = line_settings.get("color", "black")
         pen_width = line_settings.get("width", 2)
         dash_pattern = line_settings.get("dash", None)
 
-        # Create the pyqtgraph pen directly with dash pattern
         if dash_pattern:
-            pen = pg.mkPen(
-                color=pen_color, width=pen_width, style=Qt.PenStyle.CustomDashLine
-            )
+            pen = pg.mkPen(color=pen_color, width=pen_width, style=Qt.PenStyle.CustomDashLine)
             pen.setDashPattern(dash_pattern)
         else:
             pen = pg.mkPen(color=pen_color, width=pen_width)
 
-        # Create the parametric equation for the circle
         t = np.linspace(starting_angle, ending_angle, 100)
         x = center[0] + radius * np.cos(t)
         y = center[1] + radius * np.sin(t)
 
-        # Create the PlotCurveItem with the customized pen
         circle_item = pg.PlotCurveItem(x, y, pen=pen)
-
-        # Add to plot
         self.plot_widget.addItem(circle_item)
-        if add_to_circles:
-            self.circles.append(circle_item)
+        if dynamic:
+            self.dynamic_items.append(circle_item)
 
-    def _clear_plot(self):
-        """Clears all the lines and circles from the plot."""
-        # Remove all line items
-        for line in self.lines:
-            self.plot_widget.removeItem(line)
-        self.lines.clear()
+    def _clear_plot(self) -> None:
+        """Remove the items drawn by draw_robot (static limits stay)."""
+        for item in self.dynamic_items:
+            self.plot_widget.removeItem(item)
+        self.dynamic_items.clear()
 
-        # Remove all circle items
-        for circle in self.circles:
-            self.plot_widget.removeItem(circle)
-        self.circles.clear()
+    def on_mouse_dragged(self, pos: QPointF) -> None:
+        """Slot for mouse movement: in follow mode, move the pen tip to the mouse."""
+        if not self.is_mouse_pressed or self.robot is None:
+            return
+        plot_item = self.plot_widget.plotItem
+        if plot_item is None or plot_item.vb is None:
+            raise ValueError("Plot view box was not found")
+        mouse_point = plot_item.vb.mapSceneToView(pos)
+        target: Point = (mouse_point.x(), mouse_point.y())
+        try:
+            self.robot.set_end_point(target)
+        except ValueError:
+            # Out of reach: keep the last valid pose, show where the mouse is
+            self.draw_robot(unreachable_target=target)
+            return
+        self.draw_robot()
 
-    def on_mouse_dragged(self, pos):
-        """Slot to handle mouse movement during dragging."""
-        if self.is_mouse_pressed:
-            # Map the scene position to the plot coordinates
-            if self.plot_widget.plotItem:
-                plotItem: pg.PlotItem = self.plot_widget.plotItem
-            else:
-                raise ValueError("Ther is no plotItem")
-
-            if plotItem.vb:
-                vb: pg.ViewBox = plotItem.vb
-            else:
-                raise ValueError("Viewbox was not found!")
-            mouse_point = vb.mapSceneToView(pos)
-            x = mouse_point.x()
-            y = mouse_point.y()
-            self.robot.set_end_point([x, y])
-            self.draw_robot()
-
-    def on_mouse_pressed(self, event):
-        """Slot to handle mouse press and release events."""
-        if (
-            event.button().name == "LeftButton" and event.button().value == 1
-        ):  # Left mouse button pressed
+    def on_mouse_pressed(self, event) -> None:
+        """Left click toggles follow mode."""
+        if event.button() == Qt.MouseButton.LeftButton:
             self.is_mouse_pressed = not self.is_mouse_pressed

@@ -1,9 +1,14 @@
 import logging
+from pathlib import Path
 from typing import TextIO
 
-_logger: logging.Logger|None = None
+LOG_DIR: Path = Path(__file__).resolve().parent.parent / "logs"
+
+_logger: logging.Logger | None = None
+
 
 def get_logger() -> logging.Logger:
+    """Shared application logger: console >= INFO, logs/log.log >= ERROR."""
     global _logger
     if not _logger:
         _logger = logging.getLogger("RobotGUI")
@@ -22,7 +27,8 @@ def get_logger_console_handler() -> logging.StreamHandler[TextIO]:
 
 
 def get_logger_file_handler() -> logging.FileHandler:
-    f_handler = logging.FileHandler("log.log")
+    LOG_DIR.mkdir(exist_ok=True)
+    f_handler = logging.FileHandler(LOG_DIR / "log.log", delay=True)
     f_handler.setLevel(logging.ERROR)
     f_format = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     f_handler.setFormatter(f_format)

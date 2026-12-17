@@ -1,0 +1,24 @@
+# ControlApp configuration.
+# Every key is optional: a missing key falls back to the default in src/config.py.
+# Unknown keys are rejected, so typos don't go unnoticed.
+
+app:
+  title: Writing Robot
+  width: 900          # window width  [px]
+  height: 800         # window height [px]
+
+robot:
+  lengths: [100, 100, 100, 100, 50]   # l1, l2, l3, l4, l5 [mm] - see docs/03_kinematics.md
+  initial_position: [25, 150]         # pen tip at start [mm]
+
+motor:
+  steps_per_rev: 200   # full steps per motor revolution (1.8 deg motor)
+  microstepping: 16    # A4988 MS1..MS3 all high in firmware -> 1/16
+  gear_ratio: 3        # motor revolutions per arm revolution - TODO: measure the real value
+  # Angle 0 = arm along +X axis. No homing yet.
+
+can:
+  interface: socketcan
+  channel: can0
+  bitrate: 125000
+  relative: false      # Set_motors carries absolute target steps (true = relative delta)

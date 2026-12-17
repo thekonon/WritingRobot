@@ -1,6 +1,16 @@
-from src import RobotGUI
+import sys
+
 from PySide6.QtWidgets import QApplication
 
-app = QApplication([])
-robot_bui = RobotGUI()
-app.exec()
+from src import RobotGUI, load_config
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    window = RobotGUI(load_config())
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -6,28 +6,31 @@ Run from `03_SW/1_ControlApp`:
 .venv\Scripts\python -m pytest -q
 ```
 
-Result on 2026-12-17: **39 passed in 0.8 s**.
+Result on 2026-12-17: **63 passed, 2 xfailed in ~1 s**.
+
+`pyproject.toml` sets `pythonpath = ["."]` and `testpaths = ["test"]`, so tests simply
+`import src...`, without any `sys.path` edits.
 
 ## Test files
 
 | File | Target | Covers |
 |------|--------|--------|
-| `test/test_robot.py` | `src.mechanics.robot.Robot` | constructor overrides, IK angles for 7 poses (±4 %), `ValueError` for 4 invalid inputs |
-| `test/test_circle.py` | `src.mechanics.circle.Circle` | intersecting, tangent, disjoint, nested, coincident circles |
-| `test/test_calculations.py` | `gui.mechanics.robot.Robot` (legacy) | property setters, IK for 12 poses, `get_motor_angles`, speed, `set_phi_1` |
-| `test/test_helpers.py` | `gui.control._helpers.Calculations` (legacy) | `map_value`, `value_to_hex`, `value_to_hex_2` encodings |
+| `test_robot.py` | `src.mechanics.robot.Robot` | IK angles for 7 poses (±4 %), invalid configs, unreachable start points, angles in [0, 2π), **state unchanged after a failed `set_end_point`/`set_motor_angles`** (B-01), **arm tips meet everywhere on a 5 mm grid** (B-02), FK↔IK round trip, `set_motor_angles` with `None` and bad types, **workspace curve points are real singular poses inside the reach circles** (P-12) |
+| `test_circle.py` | `src.mechanics.circle.Circle` | intersecting, tangent, disjoint, nested, coincident circles |
+| `test_config.py` | `src.config` | defaults for a missing or empty file, partial override, typos and bad values rejected, repo `config.yaml` loads, configs are immutable |
+| `test_can_handler.py` | `src.communication.can_handler` | frame layout for 1 and 2 motors (B-05), size/index validation, send without connection, **real send over python-can's `virtual` bus** |
+| `test_encoding.py` | `src.communication.encoding` | `map_value`, `value_to_hex`, `value_to_hex_2` (ported from the legacy suite) |
+| `test_datamatrix.py` | `src.datamatrix.create_c_file` | repo CSV is valid, `data.c` is up to date, 7 kinds of bad rows rejected with their line number |
 
-Each test file adds the project root to `sys.path` by hand. There is no `pytest.ini` or
-`pyproject.toml`.
+## Expected failures
+
+`test_forward_inverse_roundtrip_everywhere` is marked `xfail(strict=True)`. It documents
+**B-08**: the round trip fails below y ≈ 70 mm. The test runs over the working area
+(y ≥ 70 mm) passes. When P-15 fixes the bug, the xfail test will start passing, and `strict=True`
+then makes it fail until the marker is removed.
 
 ## Gaps
 
-- `src.Robot.set_motor_angles` (forward kinematics) is not tested. Its tests are commented out
-  in `test_robot.py`, and they were written against mocks with wrong expectations.
-- `get_points()` closure (left tip == right tip) is not tested. Such a test would catch B-02.
-- State after a failed `set_end_point` is not tested. Such a test would catch B-01.
-- `get_limits()` is not tested.
-- No GUI tests (would need `pytest-qt`), and no CAN tests (python-can offers a `virtual`
-  bus that works on Windows).
-- Half of the suite tests the legacy `gui/` package. Retiring it (P-01) means porting the
-  tests that are still meaningful (encoders) and deleting the rest.
+- No GUI tests (would need `pytest-qt`). The GUI was smoke-tested offscreen by hand:
+  window, follow mode, and an unreachable target.
+- No tests of `CANCommunicationHandler` with `socketcan` (needs the Raspberry Pi).

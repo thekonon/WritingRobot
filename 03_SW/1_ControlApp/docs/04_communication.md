@@ -4,18 +4,18 @@
 
 | Layer | State |
 |-------|-------|
-| Protocol definition | `src/datamatrix/MotorCAN.csv`: defined, has a few errors |
-| App-side sender (`src`) | **missing**: `src/communication/com.py` is empty |
-| App-side sender (`gui`, legacy) | exists, but sends ID 0 with an angle encoding that does not match the CSV |
-| Firmware receiver | **missing**: CAN is initialised but never started, and no RX handling |
+| Protocol definition | `src/datamatrix/MotorCAN.csv`: validated by the generator, byte order and signedness still undefined |
+| App-side sender | `src/communication/can_handler.py`: **interim** port of the legacy handler. Works (tested on python-can's virtual bus), but uses ID 0 and a degree encoding, not the CSV protocol. Not used by the GUI. |
+| Firmware receiver | **missing**: CAN is initialised but never started, and no RX handling (P-13) |
 
-So **nothing goes over the bus today.** It must be built end to end.
+So **nothing goes over the bus from the GUI yet.** P-05 (protocol layer) and P-06 (wiring) are next.
 
 ## Physical / link settings
 
 - Raspberry Pi: MCP2515 → SocketCAN interface `can0`, bitrate **125 kbit/s**.
 - STM32: 72 MHz SYSCLK, APB1 36 MHz, prescaler 16, 1+15+2 tq. That also gives **125 kbit/s** ✔.
 - Standard 11-bit IDs.
+- App settings: `config.yaml → can` (`interface`, `channel`, `bitrate`, `relative`).
 
 ## Message matrix (`MotorCAN.csv`)
 
@@ -23,44 +23,67 @@ IDs below are **decimal**, as in the CSV.
 
 | Message | ID | Dir | Signals (bits @ start bit) | Purpose |
 |---------|----|-----|----------------------------|---------|
-| `Set_motors` | **10** (0x0A) | App → MCU | Motor_1 32@0, Motor_2 32@32 | Target step of each motor |
-| `Set_stepps` | **15** (0x0F) | App → MCU | Motor_1 **65**@0 ⚠ | Set the current step without moving |
+| `Set_motors` | **10** (0x0A) | App → MCU | Motor_1 32@0, Motor_2 32@32 | Target step of each motor, **absolute** by default (`can.relative: false`) |
+| `Set_stepps` | **15** (0x0F) | App → MCU | Motor_1 14@0 | Set the current step without moving |
 | `Req_mcu` | **50** (0x32) | App → MCU | Microsteps 1@0, Cur_steps 1@1, Lengths 1@2, Firmware 1@3 | Ask the MCU to broadcast config |
 | `Config_steps` | **100** (0x64) | MCU → App | Microstepping_M1 3@0, _M2 3@3 | A4988 microstepping |
 | `Config_cur_step` | **101** (0x65) | MCU → App | Motor_1_cur_step 14@0, Motor_2 14@14 | Current step counters |
 | `Config_lengths` | **102** (0x66) | MCU → App | Length_1..5, 12 bits each @0,12,24,36,48 | Arm lengths [mm] |
 | `Config_firmware` | **103** (0x67) | MCU → App | Major 8@0, Minor 8@8 | Firmware version |
 
-Not defined in the CSV: byte order (Intel/little-endian vs Motorola), signedness of
-`Set_motors`, and how a "step" relates to an angle (steps/rev × microstepping × gear ratio).
+Not defined in the CSV: byte order (Intel/little-endian vs Motorola) and the signedness of
+`Set_motors`. The step ↔ angle relation is given by `config.yaml → motor`.
+
+### Validation (generator)
+
+`create_c_file.py` rejects a row, naming its file and line number, when:
+- it doesn't have exactly 10 columns, or a number doesn't parse
+- the length is outside 1..64, or start bit + length > 64
+- the value range is above 2^length, or the initial value is outside the range
+- the ID is not a standard 11-bit ID (> 0x7FF)
 
 ### Known discrepancies
 
-1. `Set_stepps.Motor_1` is 65 bits long, which cannot fit in a CAN frame (max 64). The
-   value range is 16384, which suggests 14 bits was intended.
-2. `Set_motors` value range `4294967296` is 2³², one more than the largest 32-bit value.
+1. ~~`Set_stepps` 65 bits~~ → fixed to 14 bits (P-07).
+2. ~~`Set_motors` range 2³²~~ → set to 2³²−1 (P-07). **But:** the meaning of the
+   `Value Range` column is inconsistent. Most rows store the *number of values* (2^n:
+   8, 16384, 4096, 2), while `Config_firmware` stores the *maximum* (255) and now so does
+   `Set_motors` (2³²−1). The C struct calls it `max_value`. See Q5 in
+   [07_proposals.md](07_proposals.md#open-questions).
 3. `Config_cur_step` allows 14 bits (0–16383), while `Set_motors` targets are 32 bits.
 4. `01_Doc/TECHNICAL_DOCS.md` gives wrong hex IDs (e.g. `Set_motors` = 0x28, `Req_mcu` = 0x64).
-   The correct values are in the table above.
-5. The legacy sender (`gui/control/_tools.py`) uses **ID 0**. Its payload is 2 × 4 bytes of
-   *degrees* (`value_to_hex_2`: `[int_hi, int_lo, frac4_hi, frac4_lo]`), not steps.
+   The correct values are in the table above (P-14).
+5. The interim sender uses **ID 0** with 2 × 4 bytes of *degrees*, not steps on ID 10.
 
-## Legacy implementation (`gui/control`)
+## Interim implementation (`src/communication`)
 
-- `CANCommunicationHandler`
-  - `init_communication()` runs `sudo ip link set can0 up type can bitrate 125000` through
-    `os.system`, then opens `can.interface.Bus(channel="can0", bustype="socketcan")`.
-    On Windows it raises `NotImplementedError`.
-  - `send_data("MotorDataFrame")` raises `ValueError` unless initialised.
-  - `end_communication()` shuts the bus down and brings `can0` down.
-- `MotorDataFrame.set_data(data, motor)`: **bug B-05**. The slice writes are wrong: setting
-  motor 0 and then motor 1 leaves `[m1, m1, m1, m1]`, so motor 0's bytes are lost (verified).
-- `Calculations` (`_helpers.py`): `map_value` (identity 0–360 → 0–360), `value_to_hex`
-  (old sign+int+frac format), and `value_to_hex_2` (current format).
-- `MainWindow.update_gui` converts motor 2 with `/3.14*360` instead of `/π*180` (bug B-06).
+Ported from the legacy `gui/control` in P-01, with B-05 fixed. P-05 replaces it.
+
+- `CANCommunicationHandler(config: CanConfig)`
+  - `init_communication()`: for `socketcan`, runs
+    `sudo ip link set <channel> up type can bitrate <bitrate>` (Linux only, `NotImplementedError`
+    on Windows), then opens `can.interface.Bus`. With `interface: virtual` it works on any OS.
+  - `send_data("MotorDataFrame")` raises `ValueError` unless connected.
+  - `end_communication()` shuts the bus down (and brings the socketcan link down).
+  - `is_connected` property.
+- `MotorDataFrame(total_motors=1|2, msg_id=0)`: 4 bytes per motor. Motor 0 → bytes 0–3,
+  motor 1 → bytes 4–7. Wrong sizes and indices raise `ValueError`.
+- `Calculations` (`encoding.py`):
+  - `value_to_hex_2(deg)`: wraps the value to [0, 360) and returns
+    `[int_hi, int_lo, frac4_hi, frac4_lo]`. This is the current format.
+  - `value_to_hex(deg)`: the old sign+int+2-digit format.
+  - `map_value`/`map_to_data`: identity mapping 0–360 → 0–360, then `value_to_hex_2`.
 
 ## Generator `create_c_file.py`
 
-It reads the CSV and writes `data.c` (a `struct Config` and a `config_table[]`). Problems:
-it runs at **import** time (no `if __name__ == "__main__"`), it uses paths relative to
-the current working directory, and it silently skips rows that don't have exactly 10 columns.
+```powershell
+python src/datamatrix/create_c_file.py     # works from any working directory
+```
+
+It reads `MotorCAN.csv` (next to the script) and writes `data.c`: `#include <stdint.h>`, a
+`struct Config` and a `config_table[]`. Struct fields changed in P-07:
+- `id` is `uint16_t`, so it can hold all 11-bit IDs.
+- `max_value` and `value` are `uint32_t`, so they can hold 2³²−1.
+- `source` is `char[11]`. `"Controller"` plus its terminator didn't fit in the old `char[10]`.
+
+`test_datamatrix.py` fails if `data.c` is out of date.

@@ -2,51 +2,44 @@
 
 ## Summary
 
-The app is a **working kinematics visualiser**. You can move the pen tip with the mouse
-and see the five-bar linkage follow. It **does not control the robot yet**: there is
-no CAN in the current app, the control widgets are not connected, and the firmware cannot
-receive CAN. The legacy app in `gui/` still holds the only CAN code and should be merged into `src/`.
+The app is a **working kinematics visualiser** with a single codebase (`src/`). You can move
+the pen tip with the mouse and see the five-bar linkage follow. Unreachable targets are handled
+safely. Settings come from `config.yaml`. A tested interim CAN handler exists, but the robot
+is **not controlled yet**: the GUI doesn't send CAN, the control widgets are not connected,
+and the firmware cannot receive CAN.
 
 | Area | Maturity |
 |------|----------|
-| Inverse kinematics | ✅ works, tested (with one accuracy bug) |
-| Forward kinematics | 🟡 implemented, untested, not used by the GUI |
-| Visualisation | ✅ works; fixed view, no zoom |
-| Mouse interaction | 🟡 toggle follow mode; crashes the slot when out of reach |
-| Control panel (buttons/knobs) | 🔴 UI only, no behaviour |
-| CAN communication | 🔴 missing in `src`, buggy in legacy `gui` |
-| Protocol definition | 🟡 CSV exists, small errors, byte order and step scaling undefined |
-| Config | 🟡 constants in 3 places (`src/constants.py`, `gui/constants.py`, unused `settings.yaml`) |
-| Packaging / tooling | 🟡 UTF-16 `requirements.txt`, Windows-only dep, `sys.path` hacks in tests |
+| Inverse kinematics | ✅ exact, state-safe, tested on a dense grid |
+| Forward kinematics | 🟡 correct in the working area; wrong branch near and below the motors (B-08) |
+| Visualisation | ✅ works, with the correct workspace boundary; fixed view, no zoom (P-11) |
+| Mouse interaction | ✅ toggle follow mode; out-of-reach shows a red ✖ and keeps the pose |
+| Control panel (buttons/knobs) | 🔴 UI only, no behaviour (P-06) |
+| CAN communication | 🟡 interim handler in `src/communication`, tested on a virtual bus, not CSV-based, not wired (P-05) |
+| Protocol definition | 🟡 CSV validated; byte order, signedness and "Value Range" meaning undefined (Q5) |
+| Config | ✅ one source: `config.yaml` → `src/config.py` |
+| Packaging / tooling | ✅ UTF-8 runtime/dev requirements, pytest config, no path hacks |
 
-## Verified bugs
+## Bugs
 
-Each of these was reproduced on 2026-12-17.
-
-| ID | Where | Bug | Effect |
+| ID | Where | Bug | Status |
 |----|-------|-----|--------|
-| B-01 | `src/mechanics/robot.py` `set_end_point` | Stores `_r_m` **before** `_recalculate()`. If IK raises, the robot keeps the unreachable point and the old angles. | `get_end_point()` returns `(500, 500)` while the drawing shows the old pose. The exception goes up to the Qt slot. |
-| B-02 | `src/mechanics/robot.py` `_recalculate` | Snaps angles with \|φ\| < 0.05 rad to 0. | Left and right arm tips drawn up to **7.9 mm** apart, and spurious "error is …" warnings. |
-| B-03 | same | `% 6.28` instead of `% (2π)`. | Angles near 2π are off by about 0.003 rad. Small, but wrong. |
-| B-04 | `src/gui/drawing_widget.py` `on_mouse_dragged` | `ValueError` from `set_end_point` is not caught. | Traceback on every mouse move outside the workspace. |
-| B-05 | `gui/control/_tools.py` `MotorDataFrame.set_data` | Slice assignment on a list that starts empty, with swapped motor indices. | Motor 0 bytes get overwritten (`[2,2,2,2]` instead of 8 bytes). |
-| B-06 | `gui/main_window.py` `update_gui` | Motor 2 conversion `/3.14*360`. | Dial 2 shows double the angle. |
-| B-07 | `src/datamatrix/create_c_file.py` | Code runs at module level, paths depend on the working directory. | Importing the module rewrites `data.c` (or fails). |
+| B-01 | `Robot.set_end_point` | Stored the point before IK, so a failure left an inconsistent state | ✅ fixed (P-02) |
+| B-02 | `Robot._recalculate` | Snapped angles below 0.05 rad to 0, causing up to 7.9 mm error | ✅ fixed (P-03) |
+| B-03 | same | `% 6.28` instead of 2π | ✅ fixed (P-03) |
+| B-04 | `DrawingWidget.on_mouse_dragged` | Uncaught `ValueError` out of reach | ✅ fixed (P-02) |
+| B-05 | legacy `MotorDataFrame.set_data` | Motor bytes overwrote each other | ✅ fixed while porting (P-01) |
+| B-06 | legacy `MainWindow.update_gui` | Motor 2 shown at double the angle | ✅ gone with the legacy GUI (P-01) |
+| B-07 | `create_c_file.py` | Ran on import, paths depended on the working directory | ✅ fixed (P-07) |
+| B-08 | `Robot._calculate_end_point` / `find_circle_intersections` | FK always takes the **higher-y** intersection, but the elbows-out IK pose isn't always that one. FK(IK(M)) ≠ M for ~25 % of reachable points, all at y ≤ 65 mm (default lengths). | 🔴 open (P-15) |
 
 ## Technical debt / smells
 
-- **Two apps** (`src/` and `gui/`) with duplicated math (`mixins.py` vs `robot_mixins.py`,
-  `circle.py` vs `find_circle_intersections`).
-- `RobotGUI` assigns `self.layout`, which hides `QWidget.layout()`. It also calls `show()` in its constructor.
-- `appSettings` (window size) is defined but unused. `robotSettings` is a dataclass used as a
-  mutable config holder.
-- `from ..logger import *` and the import order that `src/__init__.py` depends on.
-- `get_limits()` is only correct when l2 == l4, and it uses a hardcoded 628 samples.
-- Empty files: `src/communication/com.py`, `src/gui/motor_dial.py`.
-- Leftovers: `gui/temp.py`, `gui/mechanics/test.py`, `gui/mechanics/drawer.py` (matplotlib).
-- `requirements.txt` is **UTF-16**, so git shows it as binary. It mixes runtime packages with
-  linters, includes `pywin32` (breaks `pip install` on the Raspberry Pi), and has unused
-  packages (`scipy`, `PyYAML`, `matplotlib`, `mpmath`, `click`).
-- No `pyproject.toml` or pytest config. Each test file edits `sys.path` itself.
-- Units mix: mm in the GUI, radians in `Robot`, degrees in legacy CAN, steps in the CSV.
-  No single conversion point.
+- `get_limits` and `_solve` duplicate some geometry with `mixins.find_circle_intersections`
+  and `Circle.intersection`. The two intersection helpers could be merged.
+- `ControlPanelKnobs` uses plain `QDial` (0–100). `MotorDial` (ported) is not used yet.
+- The interim CAN handler calls `sudo ip link …` through `os.system` (P-05 removes this).
+- The units are still split: mm in the GUI, radians in `Robot`, degrees in the interim CAN encoding,
+  and steps in the CSV. P-05 introduces the single conversion point.
+- Style: `mixins.py`, `circle.py` and the `__init__.py` files have minor flake8 findings
+  (long lines, unused import, missing final newline).
