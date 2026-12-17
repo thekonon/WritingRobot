@@ -1,6 +1,7 @@
 .vscode
 __pycache__
 venv
+.venv
 /TODO.txt
 /create_requirements.bat
 WritingRobotV2-backups
