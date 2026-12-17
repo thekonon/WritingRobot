@@ -3,6 +3,14 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – Link status LED
+
+- **Firmware:** `updateStatusLed()` in `main.cpp`: slow blink = no PC, double flash = UART,
+  triple flash = RTT (valid frame within 1.5 s). Replaces the plain heartbeat.
+- **App:** `MotorLink.keep_alive()`, sent every `KEEP_ALIVE_MS` (500) while connected; UART/RTT send
+  an empty `Req_mcu`, CAN does nothing. A failing keep-alive shows "Connection lost".
+- **Tests:** 204 passed, 100 % coverage; firmware parser accepts the keep-alive without replying.
+
 ## 2026-12-17 – Firmware drives the motors (P-13)
 
 - **Firmware:** `A4988::moveTo()` (absolute target, per-step direction with DIR setup tick) and

@@ -58,6 +58,18 @@ Notes:
 - A motor turning the wrong way: flip `MOTOR_LEFT_INVERT` / `MOTOR_RIGHT_INVERT` in `main.cpp`.
 - No acceleration ramp yet: if the motors stall, raise `STEP_INTERVAL_TICKS`.
 
+### Status LED (PC13)
+
+| Pattern (repeats every second) | Meaning |
+|---|---|
+| slow blink (0.5 s on, 0.5 s off) | firmware runs, no PC link |
+| **double flash** | **UART** link: a valid frame arrived within the last 1.5 s |
+| triple flash | RTT link (ST-Link) |
+
+While connected over UART/RTT the app sends a keep-alive every 0.5 s (`Req_mcu` with no flags:
+a valid frame the firmware counts but doesn't answer), so the pattern also holds while the pen
+rests. Frames with a bad CRC don't count, so a wrong baud rate or swapped TX/RX keeps the slow blink.
+
 ## Message matrix (`MotorCAN.csv`)
 
 IDs below are **decimal**, as in the CSV.
