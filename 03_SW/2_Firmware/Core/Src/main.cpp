@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "can_comm.h"
+#include <a4988.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -48,6 +49,9 @@ TIM_HandleTypeDef htim3;
 
 /* USER CODE BEGIN PV */
 
+A4988 motorLeft(STEP_1_GPIO_Port, STEP_1_Pin, DIR_1_GPIO_Port, DIR_1_Pin);
+A4988 motorRight(STEP_2_GPIO_Port, STEP_2_Pin, DIR_2_GPIO_Port, DIR_2_Pin);
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -69,9 +73,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
 	if (htim->Instance == TIM2)
 	{
-		// Your interrupt code here (runs every 100 µs)
-		HAL_GPIO_TogglePin(STEP_1_GPIO_Port, STEP_1_Pin);
-		HAL_GPIO_TogglePin(STEP_2_GPIO_Port, STEP_2_Pin);
+		motorLeft.tick();
+		motorRight.tick();
 	}
 }
 
@@ -149,6 +152,8 @@ int main(void)
 
 	float t_max = curve.getTMax();
 
+	
+
 	/* USER CODE END 2 */
 
 	/* Infinite loop */
@@ -163,6 +168,7 @@ int main(void)
 
 		HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
 		HAL_Delay(1000);
+		motorLeft.sendSteps(100);
 	}
 	/* USER CODE END 3 */
 }
