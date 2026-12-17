@@ -2,44 +2,46 @@
 
 ## Summary
 
-The app is a **working kinematics visualiser** with a single codebase (`src/`). You can move
-the pen tip with the mouse and see the five-bar linkage follow. Unreachable targets are handled
-safely. Settings come from `config.yaml`. A tested interim CAN handler exists, but the robot
-is **not controlled yet**: the GUI doesn't send CAN, the control widgets are not connected,
-and the firmware cannot receive CAN.
+The app is a **polished control GUI** for the five-bar robot:
+- **Canvas:** a zoomable canvas with the exact reachable area, drag-to-move with sliding at the edges, and an ink trail.
+- **Controls:** motor dials, exact X/Y and angle inputs, and dark and light themes.
+- **Connection:** a working Connect button that streams motor angles at ≤ 50 Hz.
+- **Structure:** MVVM, covered by headless GUI tests.
+
+What is still missing before it can drive the real robot is the **protocol**. It currently sends
+the interim format (ID 0, degrees) instead of `Set_motors` steps (P-05). The firmware can't
+receive CAN yet either (P-13).
 
 | Area | Maturity |
 |------|----------|
 | Inverse kinematics | ✅ exact, state-safe, tested on a dense grid |
-| Forward kinematics | 🟡 correct in the working area; wrong branch near and below the motors (B-08) |
-| Visualisation | ✅ works, with the correct workspace boundary; fixed view, no zoom (P-11) |
-| Mouse interaction | ✅ toggle follow mode; out-of-reach shows a red ✖ and keeps the pose |
-| Control panel (buttons/knobs) | 🔴 UI only, no behaviour (P-06) |
-| CAN communication | 🟡 interim handler in `src/communication`, tested on a virtual bus, not CSV-based, not wired (P-05) |
-| Protocol definition | 🟡 CSV validated; byte order, signedness and "Value Range" meaning undefined (Q5) |
-| Config | ✅ one source: `config.yaml` → `src/config.py` |
-| Packaging / tooling | ✅ UTF-8 runtime/dev requirements, pytest config, no path hacks |
+| Forward kinematics | ✅ consistent with IK everywhere (B-08 fixed), continuity-based branch choice |
+| Visualisation | ✅ custom QPainter canvas, cached static layer, HiDPI, zoom/pan/fit, legend |
+| Interaction | ✅ drag, edge sliding, keyboard nudge, dials, typed values, red-flash feedback |
+| Theming | ✅ dark/light design tokens, remembered between sessions |
+| CAN communication | 🟡 Connect/Disconnect and throttled sending work (virtual bus tested), but the format is interim (P-05) |
+| Protocol definition | 🟡 CSV validated with max-value semantics (Q5); byte order and signedness still undefined |
+| Firmware side | 🔴 no CAN reception (P-13) |
+| Config | ✅ `config.yaml` → `src/config.py`; UI preferences in QSettings |
+| Packaging / tooling | ✅ UTF-8 runtime/dev requirements, pytest config; runtime deps down to 3 packages |
 
 ## Bugs
 
 | ID | Where | Bug | Status |
 |----|-------|-----|--------|
-| B-01 | `Robot.set_end_point` | Stored the point before IK, so a failure left an inconsistent state | ✅ fixed (P-02) |
-| B-02 | `Robot._recalculate` | Snapped angles below 0.05 rad to 0, causing up to 7.9 mm error | ✅ fixed (P-03) |
-| B-03 | same | `% 6.28` instead of 2π | ✅ fixed (P-03) |
-| B-04 | `DrawingWidget.on_mouse_dragged` | Uncaught `ValueError` out of reach | ✅ fixed (P-02) |
-| B-05 | legacy `MotorDataFrame.set_data` | Motor bytes overwrote each other | ✅ fixed while porting (P-01) |
-| B-06 | legacy `MainWindow.update_gui` | Motor 2 shown at double the angle | ✅ gone with the legacy GUI (P-01) |
-| B-07 | `create_c_file.py` | Ran on import, paths depended on the working directory | ✅ fixed (P-07) |
-| B-08 | `Robot._calculate_end_point` / `find_circle_intersections` | FK always takes the **higher-y** intersection, but the elbows-out IK pose isn't always that one. FK(IK(M)) ≠ M for ~25 % of reachable points, all at y ≤ 65 mm (default lengths). | 🔴 open (P-15) |
+| B-01 … B-07 | | see [CHANGELOG](CHANGELOG.md) | ✅ fixed |
+| B-08 | FK | FK took the higher-y intersection, so FK(IK(M)) ≠ M for ~25 % of points | ✅ fixed (P-15). It turned out to have two causes: (1) both intersections can be valid elbows-out poses, so the one nearest the current pen wins; (2) the triangle check rejected points 1e-14 mm off a folded arm, so it now has a 1e-9 relative tolerance and the `acos` argument is clamped. |
+| B-09 | ink trail | The pen-down point was lost because `inkChanged` was emitted after the first trail point | ✅ fixed (found by `test_canvas_renders`) |
 
 ## Technical debt / smells
 
 - `get_limits` and `_solve` duplicate some geometry with `mixins.find_circle_intersections`
-  and `Circle.intersection`. The two intersection helpers could be merged.
-- `ControlPanelKnobs` uses plain `QDial` (0–100). `MotorDial` (ported) is not used yet.
+  and `Circle.intersection`. The two intersection helpers could be merged (`find_circle_intersections`
+  is now unused by `Robot`).
+- `RobotViewModel.is_reachable` and `_furthest_reachable` call `Robot._solve` (a private method).
+  A public `Robot.can_reach(point)` would be cleaner.
 - The interim CAN handler calls `sudo ip link …` through `os.system` (P-05 removes this).
-- The units are still split: mm in the GUI, radians in `Robot`, degrees in the interim CAN encoding,
-  and steps in the CSV. P-05 introduces the single conversion point.
-- Style: `mixins.py`, `circle.py` and the `__init__.py` files have minor flake8 findings
-  (long lines, unused import, missing final newline).
+- `mypy` can't check `src/gui` with PySide6 6.7.0: its bundled `QtGui.pyi` has a syntax error.
+  Upgrading PySide6 should fix it.
+- Style: `mixins.py`, `circle.py` and some `__init__.py` files have minor flake8 findings.
+  `src/gui` is black-formatted and flake8-clean (line length 110).

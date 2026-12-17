@@ -4,8 +4,9 @@
 
 app:
   title: Writing Robot
-  width: 900          # window width  [px]
-  height: 800         # window height [px]
+  width: 1280         # window width  [px] (first start; afterwards the last size is remembered)
+  height: 820         # window height [px]
+  theme: dark         # dark | light (first start; toggle with Ctrl+T)
 
 robot:
   lengths: [100, 100, 100, 100, 50]   # l1, l2, l3, l4, l5 [mm] - see docs/03_kinematics.md

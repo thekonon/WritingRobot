@@ -1,0 +1,131 @@
+import math
+
+import pytest
+from PySide6.QtTest import QTest
+
+from src.gui.view_model import LinkState, RobotViewModel
+from src.mechanics.robot import Robot
+
+
+class FakeLink:
+    """Records what would go over the bus."""
+
+    description = "fake"
+
+    def __init__(self, fail_open: bool = False) -> None:
+        self.fail_open = fail_open
+        self.is_connected = False
+        self.sent: list[tuple[float, float]] = []
+
+    def open(self) -> None:
+        if self.fail_open:
+            raise ConnectionError("no bus here")
+        self.is_connected = True
+
+    def close(self) -> None:
+        self.is_connected = False
+
+    def send_motor_angles(self, angle_1: float, angle_2: float) -> None:
+        self.sent.append((angle_1, angle_2))
+
+
+@pytest.fixture
+def vm(qapp):
+    return RobotViewModel(Robot(), FakeLink())
+
+
+def collect(signal):
+    received = []
+    signal.connect(lambda *args: received.append(args[0] if len(args) == 1 else args))
+    return received
+
+
+def test_move_pen_emits_pose(vm):
+    poses = collect(vm.poseChanged)
+    assert vm.move_pen_to((40, 140))
+    assert vm.pose.end_point == (40, 140)
+    assert poses[-1] is vm.pose
+    assert vm.target is None
+
+
+def test_unreachable_point_is_clamped_to_the_boundary(vm):
+    start = vm.pose.end_point
+    targets = collect(vm.targetChanged)
+    assert not vm.move_pen_to((25, 1000))
+    x, y = vm.pose.end_point
+    assert y > start[1]  # moved towards the target...
+    assert vm.is_reachable((x, y))  # ...stayed reachable...
+    assert not vm.is_reachable((x, y + 0.01))  # ...and stopped right at the edge
+    assert targets[-1] == (25, 1000)
+    vm.clear_target()
+    assert vm.target is None
+
+
+def test_unreachable_point_without_clamp_keeps_pose(vm):
+    start = vm.pose
+    assert not vm.move_pen_to((25, 1000), clamp=False)
+    assert vm.pose == start
+
+
+def test_set_motor_angles_roundtrip(vm):
+    vm.move_pen_to((60, 120))
+    angles = vm.pose.motor_angles
+    vm.move_pen_to((0, 150))
+    assert vm.set_motor_angles(*angles)
+    assert vm.pose.end_point == pytest.approx((60, 120))
+
+
+def test_set_motor_angles_rejected(vm):
+    start = vm.pose
+    assert not vm.set_motor_angles(0.5, 0.5)
+    assert vm.pose == start
+
+
+def test_ink_trail(vm):
+    added = collect(vm.trailPointAdded)
+    vm.move_pen_to((30, 140))  # ink off: nothing recorded
+    assert vm.trail == []
+    vm.set_ink(True)
+    for x in range(30, 41):
+        vm.move_pen_to((x, 140))
+    vm.move_pen_to((40.1, 140))  # closer than the minimum step: skipped
+    assert len(vm.trail) == 11
+    assert added == vm.trail
+    vm.clear_trail()
+    assert vm.trail == []
+
+
+def test_nudge(vm):
+    vm.move_pen_to((30, 140))
+    vm.nudge(1.5, -2)
+    assert vm.pose.end_point == pytest.approx((31.5, 138))
+
+
+def test_connect_failure_reports_error(qapp):
+    vm = RobotViewModel(Robot(), FakeLink(fail_open=True))
+    states = collect(vm.linkStateChanged)
+    vm.connect_link()
+    assert vm.link_state is LinkState.ERROR
+    assert states[-1] == (LinkState.ERROR, "no bus here")
+
+
+def test_sending_is_throttled_and_sends_latest(vm):
+    link = vm.link
+    vm.connect_link()
+    assert vm.link_state is LinkState.CONNECTED
+    assert len(link.sent) == 1  # current pose is sent on connect
+    for x in range(20, 40):
+        vm.move_pen_to((x, 140))  # 20 poses within a few microseconds
+    assert len(link.sent) == 1  # held back by the 20 ms throttle
+    QTest.qWait(60)
+    assert len(link.sent) == 2  # ...then only the newest one goes out
+    assert link.sent[-1] == pytest.approx(vm.pose.motor_angles)
+    vm.disconnect_link()
+    vm.move_pen_to((10, 140))
+    QTest.qWait(40)
+    assert len(link.sent) == 2
+
+
+def test_angles_in_pose_are_radians(vm):
+    vm.move_pen_to((25, 150))
+    assert all(0 <= a < math.tau for a in vm.pose.motor_angles)

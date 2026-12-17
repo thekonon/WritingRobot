@@ -4,11 +4,12 @@
 
 The ControlApp is a desktop GUI, written in **Python 3.12 + PySide6 (Qt 6)**. It:
 
-1. Shows the robot (two 2-link arms joined at a pen tip) on a 2D canvas, in millimetres.
-2. Lets you move the pen tip with the mouse. Inverse kinematics computes the arm angles,
-   and the robot is redrawn.
-3. *(planned: P-05/P-06)* Sends the motor targets to the STM32 board over CAN. A CAN
-   handler exists in `src/communication`, but the GUI does not use it yet.
+1. Shows the robot (two 2-link arms joined at a pen tip) on a zoomable 2D canvas, in
+   millimetres, with the exact reachable area shaded.
+2. Lets you move the pen by dragging it, typing X/Y, nudging with the arrow keys, or
+   turning the two motor dials. Inverse and forward kinematics keep everything in sync.
+3. Sends the motor angles over CAN when connected, at most 50 frames/s. For now this uses the
+   **interim** format (ID 0, degrees). P-05 replaces it with the `MotorCAN.csv` protocol.
 
 ## System context
 
@@ -38,7 +39,7 @@ flowchart LR
 # from 03_SW/1_ControlApp
 python -m venv .venv
 .venv\Scripts\activate              # Linux: source .venv/bin/activate
-pip install -r requirements.txt     # runtime only (also works on the Raspberry Pi)
+pip install -r requirements.txt     # runtime: PySide6, python-can, PyYAML (also on the Raspberry Pi)
 pip install -r requirements-dev.txt # + pytest, black, flake8, mypy
 python main.py
 ```
@@ -51,23 +52,34 @@ value stops the app with a clear `ValueError`, so typos are caught.
 
 | Section | Keys | Used by |
 |---------|------|---------|
-| `app` | `title`, `width`, `height` | main window |
+| `app` | `title`, `width`, `height`, `theme` (`dark`/`light`) | main window. These are first-start defaults: the last theme and window geometry are remembered (QSettings). |
 | `robot` | `lengths` (l1..l5 mm), `initial_position` (mm) | `Robot` |
 | `motor` | `steps_per_rev` (200), `microstepping` (16), `gear_ratio` (**3, placeholder: measure it**) | nothing yet (P-05 angle ↔ step conversion) |
-| `can` | `interface`, `channel`, `bitrate`, `relative` (false = absolute steps) | `CANCommunicationHandler` (`relative` is reserved for P-05) |
+| `can` | `interface`, `channel`, `bitrate`, `relative` (false = absolute steps) | `CanMotorLink` → `CANCommunicationHandler` (`relative` is reserved for P-05). Use `interface: virtual` to try Connect on Windows. |
 
 Angle 0 of each motor means its arm points along the +X axis. There is no homing yet.
 
-### Using the GUI (current behaviour)
+### Using the GUI
 
-- **Left-click once** on the canvas to start *follow mode*. The pen tip follows the mouse.
-  **Left-click again** to stop. It is a toggle, not click-and-drag (P-11 is still open).
-- If the mouse is out of reach, the robot **keeps its last valid pose**, and a **red ✖**
-  marks the mouse position.
-- Dashed circles: the reach limits of each arm (`l1+l2` around motor 1, `l3+l4` around
-  motor 2). Solid black circles: the paths of the two elbows. Red curve: the singular
-  boundary, where l2 and l4 are collinear (see [03_kinematics.md](03_kinematics.md#workspace)).
-- The **Connect / Disconnect** buttons and the **Left / Right knobs** do nothing yet (P-06).
+The window has the **canvas** on the left and a **sidebar** on the right (Connection, Pen
+position, Motors, Drawing). The status bar shows the pen, the motor angles, the cursor and the zoom.
+
+| Action | How |
+|--------|-----|
+| Move the pen | **Left-drag** anywhere. Grab the pen tip to move it without a jump. |
+| Out of reach | The pen slides along the edge of the reachable area. A red ✖ shows where you aimed. |
+| Exact position | Type X / Y in *Pen position* and press Enter. An unreachable value flashes red. |
+| Nudge | Arrow keys: 1 mm, Shift: 10 mm, Alt: 0.1 mm (canvas focused) |
+| Turn a motor | Drag a dial, use the wheel / arrow keys (0.5°, Shift 5°), or type the angle. A pose outside the elbows-out mode flashes red. |
+| Pan / zoom / fit | Right- or middle-drag, or Space + drag / wheel (around the cursor), `+` `-` / **F**, or right double-click |
+| Ink trail | *Ink trail* switch or **I**: the pen draws while it moves. **Ctrl+E** clears it. |
+| Theme | ☀/☾ button or **Ctrl+T** |
+| Connect | *Connect* opens the bus from `config.yaml → can`. Errors are shown in the card. |
+
+What you see on the canvas:
+- shaded area: where the pen can reach (exact, see [03](03_kinematics.md#workspace))
+- dashed curve: the singularity (the upper links are aligned)
+- teal / orange: the arms of motor 1 / motor 2, with arcs and labels for φ1 / φ3
 
 ## Running the tests
 
@@ -75,7 +87,7 @@ Angle 0 of each motor means its arm points along the +X axis. There is no homing
 .venv\Scripts\python -m pytest -q
 ```
 
-On 2026-12-17: **63 passed, 2 xfailed** (the expected failures document bug B-08). Details
+On 2026-12-17: **97 passed** (including headless GUI tests). Details
 are in [05_testing.md](05_testing.md).
 
 ## Logging

@@ -4,9 +4,9 @@
 
 ```
 1_ControlApp/
-├── main.py                     Entry point: load config → RobotGUI → show()
-├── config.yaml                 User settings (robot geometry, motors, CAN, window)
-├── requirements.txt            Runtime deps (UTF-8): PySide6, pyqtgraph, numpy, python-can, PyYAML
+├── main.py                     Entry point: load_config() → src.gui.run()
+├── config.yaml                 User settings (robot geometry, motors, CAN, window/theme defaults)
+├── requirements.txt            Runtime deps (UTF-8): PySide6, python-can, PyYAML
 ├── requirements-dev.txt        + pytest, black, flake8, mypy, types-PyYAML
 ├── pyproject.toml              pytest config (pythonpath = ".", testpaths = "test")
 ├── .gitignore                  logs/
@@ -14,101 +14,111 @@
 │   └── mechanics/Main_scheme.dft   Solid Edge drawing of the mechanism
 │
 ├── src/
-│   ├── __init__.py             exports Config, load_config, Robot, RobotGUI
+│   ├── __init__.py             exports Config, load_config, Robot
 │   ├── config.py               frozen dataclasses AppConfig/RobotConfig/MotorConfig/CanConfig + load_config()
 │   ├── logger.py               get_logger() – shared "RobotGUI" logger → console + logs/log.log
-│   ├── mechanics/
-│   │   ├── robot.py            Robot: inverse/forward kinematics, points for drawing, workspace curve
-│   │   ├── mixins.py           RobotCalculationMixin: law of cosines, atan2 in [0,2π), circle intersection
+│   ├── mechanics/              MODEL – pure math, no Qt
+│   │   ├── robot.py            Robot: inverse/forward kinematics, points for drawing, singular curve
+│   │   ├── mixins.py           law of cosines (with rounding tolerance), atan2 in [0,2π), circle intersection
 │   │   └── circle.py           Circle: intersection of two circles (returns both points)
-│   ├── gui/
-│   │   ├── gui.py              RobotGUI (QMainWindow): layout, creates Robot + widgets
-│   │   ├── drawing_widget.py   DrawingWidget: pyqtgraph canvas, mouse follow mode
-│   │   ├── control_panel.py    ControlPanelFactory → buttons panel / knobs panel (NOT wired, P-06)
-│   │   └── motor_dial.py       MotorDial(QDial): emits value while dragging (ported, not used yet)
+│   ├── gui/                    VIEWMODEL + VIEWS – see 08_gui_architecture.md
+│   │   ├── app.py              composition root: create_main_window(), run()
+│   │   ├── view_model.py       RobotViewModel (state, signals, clamping, ink, CAN throttle), Pose, LinkState
+│   │   ├── motor_link.py       MotorLink interface + CanMotorLink (interim CAN format)
+│   │   ├── main_window.py      MainWindow: canvas + sidebar + status bar, shortcuts, theme
+│   │   ├── sidebar.py          Sidebar: Connection / Pen position / Motors / Drawing cards
+│   │   ├── theme.py            Theme tokens DARK/LIGHT + build_stylesheet()
+│   │   ├── canvas/
+│   │   │   ├── robot_canvas.py RobotCanvas: layered QPainter drawing, drag/pan/zoom/keys
+│   │   │   ├── transform.py    ViewTransform (world mm ↔ screen px), nice_step()
+│   │   │   └── workspace.py    reachable area (annuli intersection) & singularity paths
+│   │   └── widgets/
+│   │       ├── angle_dial.py   AngleDial: painted motor dial
+│   │       └── basic.py        Card, ToggleSwitch, StatusDot
 │   ├── communication/
-│   │   ├── can_handler.py      CANCommunicationHandler + MotorDataFrame (ported interim version)
-│   │   └── encoding.py         Calculations: angle [deg] → 4 CAN bytes (ported interim format)
+│   │   ├── can_handler.py      CANCommunicationHandler + MotorDataFrame (interim)
+│   │   └── encoding.py         Calculations: angle [deg] → 4 CAN bytes (interim)
 │   └── datamatrix/
 │       ├── MotorCAN.csv        CAN message matrix (single source of truth for the protocol)
 │       ├── create_c_file.py    CSV → data.c generator with validation (run as a script)
 │       └── data.c              generated C table (for firmware, not yet used there)
 │
 └── test/
-    ├── test_robot.py           IK, FK, state safety, tip closure, workspace curve
+    ├── conftest.py             headless Qt (QT_QPA_PLATFORM=offscreen) + qapp fixture
+    ├── test_robot.py           IK, FK (incl. B-08), state safety, tip closure, singular curve
     ├── test_circle.py          Circle intersection
     ├── test_config.py          config.yaml loading and validation
     ├── test_can_handler.py     frame layout, sending over python-can's virtual bus
     ├── test_encoding.py        angle → byte encoders
-    └── test_datamatrix.py      CSV validation, data.c up to date
+    ├── test_datamatrix.py      CSV validation, data.c up to date
+    ├── test_view_transform.py  camera math
+    ├── test_view_model.py      ViewModel logic with a FakeLink (clamp, ink, throttle, errors)
+    └── test_gui.py             real widgets: drag, pan, keys, dial, inputs, connect, theme, render
 ```
 
-The legacy `gui/` package was removed in P-01. Its CAN handler, encoders, and `MotorDial`
-now live in `src/`. Git history keeps the rest (`git log -- 03_SW/1_ControlApp/gui`).
-
-## Module dependencies
+## Layers and dependencies
 
 ```mermaid
 flowchart TD
-    main[main.py] --> init[src/__init__.py]
-    init --> config[config.py]
-    init --> gui_gui[gui/gui.py]
-    init --> mech_robot[mechanics/robot.py]
-    gui_gui --> cp[gui/control_panel.py]
-    gui_gui --> dw[gui/drawing_widget.py]
-    gui_gui --> config
-    dw --> mech_robot
-    mech_robot --> mixins[mechanics/mixins.py]
-    mech_robot --> circle[mechanics/circle.py]
-    mech_robot --> config
-    comm[communication/can_handler.py] --> config
-    comm -.-> enc[communication/encoding.py]
-    logger[logger.py]
-    gui_gui & dw & mech_robot & comm --> logger
+    main[main.py] --> app[gui/app.py<br/>composition root]
+    app --> mw[gui/main_window.py]
+    app --> vm[gui/view_model.py]
+    app --> link[gui/motor_link.py]
+    mw --> canvas[gui/canvas/*]
+    mw --> sidebar[gui/sidebar.py]
+    mw --> theme[gui/theme.py]
+    sidebar --> widgets[gui/widgets/*]
+    canvas & sidebar --> vm
+    vm --> robot[mechanics/robot.py]
+    vm -. MotorLink interface .-> link
+    link --> comm[communication/*]
+    robot --> mixins[mechanics/mixins.py] & circle[mechanics/circle.py]
+    robot & comm --> config[config.py]
 ```
 
-Every module imports what it needs by its full relative path, for example
-`from ..mechanics.robot import Robot`. Nothing depends on the import order in `src/__init__.py`.
-`communication` is not imported by the GUI yet.
+Rules that keep this tidy:
+- `mechanics/` and `communication/` never import from `gui/`.
+- Views (`canvas`, `sidebar`, `widgets`) never import `mechanics` math or `communication`. They
+  go through the ViewModel. (`canvas/workspace.py` reads `Robot.lengths`/`get_limits()` once,
+  to build the static shapes.)
+- Only `app.py` picks the concrete `MotorLink`.
 
 ## Runtime flow
 
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant DW as DrawingWidget
+    participant C as RobotCanvas
+    participant VM as RobotViewModel
     participant R as Robot
-    U->>DW: left click (sigMouseClicked)
-    DW->>DW: is_mouse_pressed = !is_mouse_pressed
-    U->>DW: mouse move (sigMouseMoved)
-    alt follow mode on
-        DW->>DW: map scene px → plot mm (ViewBox.mapSceneToView)
-        DW->>R: set_end_point((x, y))
-        alt reachable
-            R->>R: _solve() → commit end point + angles
-            DW->>DW: draw_robot()
-        else ValueError (out of reach)
-            R-->>DW: state unchanged
-            DW->>DW: draw_robot(unreachable_target) → old pose + red ✖
-        end
+    participant S as Sidebar / status bar
+    participant L as MotorLink
+    U->>C: left-drag
+    C->>VM: move_pen_to(world point)
+    VM->>R: set_end_point()
+    alt reachable
+        R-->>VM: ok
+    else ValueError
+        VM->>VM: bisection → furthest reachable point, targetChanged(✖)
     end
+    VM-->>C: poseChanged(Pose)
+    VM-->>S: poseChanged(Pose) → dials, X/Y, status
+    VM->>L: send_motor_angles() (if connected, ≤ 50 Hz, newest wins)
 ```
 
-Startup: `main()` calls `load_config()` and then `RobotGUI(config)`. The window builds its
-layout, creates `Robot(config.robot)`, and draws the static items once (`_draw_limits`: singular
-boundary and reach circles) and then the initial pose. `main()` calls `show()`.
-
-`DrawingWidget` keeps two kinds of plot items. **Static** items (limits) are drawn once.
-**Dynamic** items (`dynamic_items`: links, elbow circles, ✖) are cleared and redrawn on every pose change.
+The dial path is the same, except it starts at `Sidebar → vm.set_motor_angles()` (FK).
 
 ## Key classes – where to change what
 
 | I want to… | Change |
 |------------|--------|
-| Change arm lengths / start point / window size | `config.yaml` (defaults: `src/config.py`) |
-| Add a new setting | add a field to the matching dataclass in `src/config.py`, then use it via `config.<section>.<field>` |
-| Change the view range / colours | `src/gui/drawing_widget.py` → `__init__` (`setXRange/setYRange`), `plot_line`, `plot_circle` |
+| Change arm lengths / start point / first-start window size or theme | `config.yaml` (defaults: `src/config.py`) |
+| Add a new setting | a field in the matching dataclass in `src/config.py`, then use `config.<section>.<field>` |
+| Change colours | `src/gui/theme.py` (token values for `DARK` / `LIGHT`) |
+| Change what the canvas draws | `src/gui/canvas/robot_canvas.py` (`_paint_*` methods) |
+| Add a sidebar control | `src/gui/sidebar.py` (new card or row) + a method on `RobotViewModel` |
 | Change IK (elbow configuration) | `src/mechanics/robot.py` → `_solve` (signs of `alfa`/`beta`) |
-| Change FK solution branch | `src/mechanics/mixins.py` → `find_circle_intersections` (picks higher `y`, see B-08) |
-| Add a control panel type | `src/gui/control_panel.py` → `ControlPanelTypes` + `ControlPanelFactory.create` |
-| Change the CAN protocol | `src/datamatrix/MotorCAN.csv`, then `python src/datamatrix/create_c_file.py` |
+| Change FK branch selection | `src/mechanics/robot.py` → `_calculate_end_point` |
+| Change the CAN protocol | `src/datamatrix/MotorCAN.csv` + regenerate; the sender is a `MotorLink` (P-05) |
+
+More recipes are in [08_gui_architecture.md](08_gui_architecture.md#recipes).

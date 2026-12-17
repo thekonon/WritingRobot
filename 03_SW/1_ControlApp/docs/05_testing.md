@@ -6,31 +6,37 @@ Run from `03_SW/1_ControlApp`:
 .venv\Scripts\python -m pytest -q
 ```
 
-Result on 2026-12-17: **63 passed, 2 xfailed in ~1 s**.
+Result on 2026-12-17: **97 passed in ~2 s**, GUI included.
 
-`pyproject.toml` sets `pythonpath = ["."]` and `testpaths = ["test"]`, so tests simply
-`import src...`, without any `sys.path` edits.
+`pyproject.toml` sets `pythonpath = ["."]` and `testpaths = ["test"]`. `test/conftest.py` sets
+`QT_QPA_PLATFORM=offscreen`, so the GUI tests run without opening windows (also in CI or on
+a headless Pi) and provide a session-wide `qapp` fixture.
 
 ## Test files
 
 | File | Target | Covers |
 |------|--------|--------|
-| `test_robot.py` | `src.mechanics.robot.Robot` | IK angles for 7 poses (±4 %), invalid configs, unreachable start points, angles in [0, 2π), **state unchanged after a failed `set_end_point`/`set_motor_angles`** (B-01), **arm tips meet everywhere on a 5 mm grid** (B-02), FK↔IK round trip, `set_motor_angles` with `None` and bad types, **workspace curve points are real singular poses inside the reach circles** (P-12) |
-| `test_circle.py` | `src.mechanics.circle.Circle` | intersecting, tangent, disjoint, nested, coincident circles |
-| `test_config.py` | `src.config` | defaults for a missing or empty file, partial override, typos and bad values rejected, repo `config.yaml` loads, configs are immutable |
-| `test_can_handler.py` | `src.communication.can_handler` | frame layout for 1 and 2 motors (B-05), size/index validation, send without connection, **real send over python-can's `virtual` bus** |
-| `test_encoding.py` | `src.communication.encoding` | `map_value`, `value_to_hex`, `value_to_hex_2` (ported from the legacy suite) |
-| `test_datamatrix.py` | `src.datamatrix.create_c_file` | repo CSV is valid, `data.c` is up to date, 7 kinds of bad rows rejected with their line number |
+| `test_robot.py` | `Robot` | IK angles for 7 poses, invalid configs, unreachable start points, angles in [0, 2π), state unchanged after failed calls (B-01), arm tips meet on a 5 mm grid (B-02), **FK↔IK round trip everywhere** (B-08), rejection of other working modes, singular curve is correct (P-12) |
+| `test_circle.py` | `Circle` | intersecting, tangent, disjoint, nested, coincident circles |
+| `test_config.py` | `src.config` | defaults, partial override, typos and bad values rejected, repo `config.yaml` loads, immutability |
+| `test_can_handler.py` | `src.communication.can_handler` | frame layout (B-05), validation, real send over python-can's `virtual` bus |
+| `test_encoding.py` | `src.communication.encoding` | `map_value`, `value_to_hex`, `value_to_hex_2` |
+| `test_datamatrix.py` | `create_c_file.py` | repo CSV valid (with max-value semantics, Q5), `data.c` up to date, 7 kinds of bad rows rejected with their line number |
+| `test_view_transform.py` | `ViewTransform`, `nice_step` | round trip, y-up, zoom keeps the point under the cursor, zoom clamping, pan, fit, 1-2-5 grid steps |
+| `test_view_model.py` | `RobotViewModel` (with `FakeLink`) | pose signal, clamping to the boundary, no-clamp mode, FK round trip, rejected angles, ink trail (min step, clear), nudge, connect errors, **throttle sends at most every 20 ms and always the newest pose** |
+| `test_gui.py` | `MainWindow` and all widgets | drag moves the pen, grabbing the tip doesn't jump, right-drag pans, keyboard nudge, dial keys turn motor 1, X/Y inputs (incl. rejection), connect button, theme toggle remembered, canvas renders and the ink path is complete |
 
-## Expected failures
+## Techniques used
 
-`test_forward_inverse_roundtrip_everywhere` is marked `xfail(strict=True)`. It documents
-**B-08**: the round trip fails below y ≈ 70 mm. The test runs over the working area
-(y ≥ 70 mm) passes. When P-15 fixes the bug, the xfail test will start passing, and `strict=True`
-then makes it fail until the marker is removed.
+- **Fakes instead of hardware:** `FakeLink` implements the `MotorLink` interface and records
+  sent angles. `create_main_window(config, settings, link)` accepts it, plus a temporary
+  `QSettings` file, so tests never touch your preferences.
+- **Signal recording:** `collect(vm.poseChanged)` returns a list that fills up as signals fire.
+- **Event loop in tests:** `QTest.qWait(ms)` lets timers (throttle) run.
+- **Simulated input:** `QTest.mousePress / mouseMove / keyClick` against the real widgets.
 
 ## Gaps
 
-- No GUI tests (would need `pytest-qt`). The GUI was smoke-tested offscreen by hand:
-  window, follow mode, and an unreachable target.
-- No tests of `CANCommunicationHandler` with `socketcan` (needs the Raspberry Pi).
+- No pixel-level visual regression tests. Screenshots were checked by hand (dark and light themes,
+  1280×820 and 800×480).
+- No tests of `CanMotorLink` with `socketcan` (needs the Raspberry Pi).

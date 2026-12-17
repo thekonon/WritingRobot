@@ -1,16 +1,23 @@
 import math
+
+# Relative slack for the triangle inequality, so that points computed back from
+# angles (which land ~1e-15 off a fully stretched / folded pose) still count as reachable.
+TRIANGLE_TOLERANCE: float = 1e-9
+
+
 class RobotCalculationMixin:
     @staticmethod
     def law_of_cosine_angle(a: float, b: float, c: float) -> float:
         """Return angle opposing side A (alfa angle in radians)"""
         if a <= 0 or b <= 0 or c <= 0:
             raise ValueError("All numbers must be positive")
-        if (a + b) < c or (a + c) < b or (b + c) < a:
+        slack = TRIANGLE_TOLERANCE * (a + b + c)
+        if (a + b) < c - slack or (a + c) < b - slack or (b + c) < a - slack:
             raise ValueError("Triangle inequality is not met")
 
-        return math.acos((b**2 + c**2 - a**2) / (2 * b * c))
+        cosine = (b**2 + c**2 - a**2) / (2 * b * c)
+        return math.acos(max(-1.0, min(1.0, cosine)))
 
-    
     @staticmethod
     def atan2(y, x) -> float:
         if x == 0 and y == 0:

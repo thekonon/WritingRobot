@@ -105,7 +105,7 @@ open questions at the bottom).
 - **Result:** Done 2026-12-17. Log file is now `logs/log.log` (git-ignored).
 
 ### P-11 Canvas usability
-- **Status:** `proposed`
+- **Status:** `done`
 - **What:** Choose the mouse behaviour (A: drag while the left button is held, like the legacy app;
   B: keep the click-to-toggle follow mode). Enable zoom and pan (pyqtgraph supports both natively;
   currently `setMouseEnabled(False)`). Lock the aspect ratio 1:1 so circles look round. Show the
@@ -113,6 +113,7 @@ open questions at the bottom).
 - **Decision needed:** mouse mode A or B?
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17 as part of the GUI rework (mouse mode A: press and drag, your choice). Zoom/pan/fit, 1:1 aspect, status bar with pen, angles, cursor, zoom. See 08_gui_architecture.md.
 
 ### P-12 Correct workspace boundary
 - **Status:** `done`
@@ -124,7 +125,7 @@ open questions at the bottom).
 - **Result:** Done 2026-12-17. Exact point on A→C at distance l2. Returned as polylines (no lines bridge the gaps), 720 samples.
 
 ### P-15 Make FK and IK agree on the assembly mode (B-08)
-- **Status:** `proposed`
+- **Status:** `done`
 - **Found by:** P-10 tests
 - **What:** IK always builds the elbows-out pose. FK (`set_motor_angles`) instead picks the
   circle intersection with the higher y. For ~25 % of reachable points (all at y ≤ 65 mm with
@@ -136,6 +137,7 @@ open questions at the bottom).
   motors would make the drawing jump to a different pose.
 - **Effort:** S
 - **Your notes:**
+- **Result:** Done 2026-12-17. Both intersections can be valid elbows-out poses, so FK keeps the one nearest the current pen; the triangle check got a 1e-9 relative tolerance. Round trip passes everywhere; xfail removed.
 
 ---
 
@@ -160,8 +162,8 @@ open questions at the bottom).
 - **Your notes:**
 
 ### P-06 Wire the control panel
-- **Status:** `proposed`
-- **Depends on:** P-05 (for Connect), P-01 (`MotorDial`)
+- **Status:** `done`
+- **Depends on:** P-01
 - **What:** Connect/Disconnect → `CanLink` open/close, with a connection indicator. Motor knobs
   (0–360°, wrapping) → `Robot.set_motor_angles` (FK) → redraw. Every pose change, whether from
   the mouse or a knob, goes through one `on_pose_changed` path that updates the drawing,
@@ -169,6 +171,7 @@ open questions at the bottom).
   moves don't flood the bus.
 - **Effort:** M
 - **Your notes:**
+- **Result:** Done 2026-12-17 as part of the GUI rework: Connect/Disconnect with status dot and error text, dials + angle inputs → FK, one `poseChanged` path for all views, sends throttled to ≤ 50 Hz. Uses the interim CAN format until P-05.
 
 ### P-13 Firmware: receive `Set_motors` (outside this app)
 - **Status:** `proposed`
@@ -207,3 +210,4 @@ Answer inline:
   `Set_motors` = 2³²−1 after P-07)? I'll make all rows consistent once you decide. The C struct field
   is called `max_value`, which suggests the maximum.
   - Answer: maximum value, I send it as integer and 4294967295 is the maximum decimal value that 32 bit uint can represent
+  - Result: done 2026-12-17. All rows converted. Microstepping is encoded as log2 of the divisor (your choice), max 4, initial 4.

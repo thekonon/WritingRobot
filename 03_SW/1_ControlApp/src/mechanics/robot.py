@@ -8,6 +8,11 @@ from ..logger import get_logger
 
 Point = tuple[float, float]
 
+# Max. motor-angle mismatch [rad] when matching FK candidates against IK. Near fully
+# folded (singular) poses IK amplifies rounding errors to ~1e-8..1e-5 rad; one microstep
+# is 2π / (200 · 16 · 3) ≈ 6.5e-4 rad, so 1e-4 rad is still far below anything physical.
+FK_ANGLE_TOLERANCE: float = 1e-4
+
 
 def _normalize_angle(angle: float) -> float:
     """Wrap to [0, 2π); values a rounding error below 2π become 0."""
@@ -15,6 +20,11 @@ def _normalize_angle(angle: float) -> float:
     if math.isclose(angle, math.tau, abs_tol=1e-9):
         return 0.0
     return angle
+
+
+def _angle_distance(a: float, b: float) -> float:
+    """Smallest absolute difference between two angles [rad]."""
+    return abs((a - b + math.pi) % math.tau - math.pi)
 
 
 class Robot(RobotCalculationMixin):
@@ -154,15 +164,32 @@ class Robot(RobotCalculationMixin):
         return [x, y], angles
 
     def _calculate_end_point(self, angle_1: float, angle_2: float) -> list[float]:
-        """Forward kinematics: pen tip for motor angles (φ1, φ3), upper solution."""
+        """Forward kinematics: pen tip for motor angles (φ1, φ3).
+
+        The pen is at one of the two intersections of circle(A, l2) and circle(C, l4)
+        (pen "above" or "below" the line A→C). A candidate is valid if inverse
+        kinematics (elbows-out working mode) gives back the same motor angles.
+        If both are valid, the one nearest the current pen position wins: the real
+        mechanism moves continuously and can't jump between the two.
+        Raises ValueError if no candidate is valid.
+        """
         l1, l2, l3, l4, l5 = self.config.lengths
-        return list(
-            self.find_circle_intersections(
-                l1 * math.cos(angle_1),
-                l1 * math.sin(angle_1),
-                l2,
-                l3 * math.cos(angle_2) + l5,
-                l3 * math.sin(angle_2),
-                l4,
-            )
-        )
+        elbow_a = (l1 * math.cos(angle_1), l1 * math.sin(angle_1))
+        elbow_c = (l5 + l3 * math.cos(angle_2), l3 * math.sin(angle_2))
+        candidates = Circle(elbow_a, l2).intersection(Circle(elbow_c, l4))
+
+        wanted = (_normalize_angle(angle_1), _normalize_angle(angle_2))
+        valid: list[Point] = []
+        for candidate in candidates:
+            try:
+                _, angles = self._solve(candidate)
+            except ValueError:
+                continue
+            if all(
+                _angle_distance(a, b) < FK_ANGLE_TOLERANCE for a, b in zip(wanted, (angles[0], angles[2]))
+            ):
+                valid.append(candidate)
+        if not valid:
+            raise ValueError("Motor angles are not reachable in the elbows-out working mode")
+        current = self.get_end_point()
+        return list(min(valid, key=lambda point: math.dist(point, current)))

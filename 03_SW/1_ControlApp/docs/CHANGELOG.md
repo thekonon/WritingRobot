@@ -3,6 +3,34 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md).
 
+## 2026-12-17 – GUI rework, B-08, Q5
+
+- **GUI rewritten from scratch** (`src/gui/`). Its architecture is explained in
+  [08_gui_architecture.md](08_gui_architecture.md).
+  - **Structure:** MVVM with a single `RobotViewModel` and a `MotorLink` interface. `app.py` is the
+    composition root.
+  - **Canvas:** a custom `QPainter` canvas replaces pyqtgraph, and pyqtgraph and numpy are removed
+    from `requirements.txt`. It caches its static layer, supports HiDPI, zoom around the cursor,
+    pan, and animated fit, and shades the exact reachable area.
+  - **Interaction:**
+    - press-and-drag with a grab offset; out-of-reach targets slide along the edge (bisection)
+      and show a red ✖
+    - arrow-key nudging
+    - an ink trail (I / Ctrl+E)
+  - **Sidebar:** painted motor dials and exact X/Y and angle inputs with red-flash rejection.
+    Connect/Disconnect has a status dot and an error text, and sends at most 50 Hz (newest wins).
+  - **Look:** dark and light design tokens (Ctrl+T). The theme and window geometry are remembered
+    (QSettings). `config.yaml → app.theme` sets the first-start default.
+  - **Proposals closed:** P-11 (mouse mode A) and P-06 (using the interim CAN format).
+  - Removed `control_panel.py`, `drawing_widget.py`, `gui.py` and `motor_dial.py`.
+    `AngleDial` replaces `MotorDial`.
+- **P-15 / B-08** FK now matches IK everywhere. If both intersections are valid, the one nearest the
+  current pen wins. `law_of_cosine_angle` tolerates rounding at folded poses.
+- **Q5** `MotorCAN.csv` `Value Range` = maximum value in all rows. Microstepping is encoded as log2
+  (max 4, initial 4). The generator validates `max ≤ 2^n − 1`. `data.c` regenerated.
+- **B-09** (found by a new test) The ink trail lost its pen-down point.
+- Tests: 63 → **97**. New: ViewModel, view transform and headless GUI tests (`conftest.py`).
+
 ## 2026-12-17 – Phase 1 + 2 (approved proposals)
 
 - **P-04** `config.yaml` + `src/config.py` (frozen dataclasses, defaults, strict validation).

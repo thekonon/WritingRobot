@@ -35,8 +35,9 @@ class Signal:
             raise ValueError(
                 f"bits {self.start_bit}..{self.start_bit + self.length - 1} do not fit a CAN frame"
             )
-        if not 0 < self.value_range <= 2**self.length:
-            raise ValueError(f"value range {self.value_range} does not fit {self.length} bits")
+        # "Value Range" is the maximum value of the signal (Q5)
+        if not 0 < self.value_range <= 2**self.length - 1:
+            raise ValueError(f"value range (max) {self.value_range} does not fit {self.length} bits")
         if not 0 <= self.init_value <= self.value_range:
             raise ValueError(f"initial value {self.init_value} outside value range")
         if not 0 <= self.ID <= 0x7FF:

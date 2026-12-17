@@ -17,6 +17,7 @@ These `.md` files are also **how we agree on changes**. See [How we work](#how-w
 | [05_testing.md](05_testing.md) | Test suite layout, what is and isn't covered |
 | [06_current_state.md](06_current_state.md) | Honest status assessment: what works, verified bugs, technical debt |
 | [07_proposals.md](07_proposals.md) | **Proposed changes**, waiting for your decision |
+| [08_gui_architecture.md](08_gui_architecture.md) | How the GUI is built (MVVM, signals, custom painting) and recipes for changing it |
 | [CHANGELOG.md](CHANGELOG.md) | What got implemented, linked to proposal IDs |
 
 ## How we work

@@ -122,9 +122,9 @@ def test_forward_inverse_roundtrip_working_area(lengths):
     _roundtrip(lengths, min_y=70)
 
 
-@pytest.mark.xfail(strict=True, reason="B-08: FK picks the higher-y solution, IK may not (P-15)")
 @pytest.mark.parametrize("lengths", [(100, 100, 100, 100, 50), (80, 90, 100, 110, 50)])
 def test_forward_inverse_roundtrip_everywhere(lengths):
+    """B-08: FK must return the pose IK produced, also near and below the motors."""
     _roundtrip(lengths, min_y=-math.inf)
 
 
@@ -177,3 +177,12 @@ def test_limits_are_singular_poses_inside_reach(lengths):
                 < 1e-6
                 for a in candidates
             )
+
+
+def test_set_motor_angles_other_assembly_mode_raises():
+    """Angles only reachable with an elbow folded inwards are rejected, state unchanged."""
+    robot = make_robot()
+    end_point = robot.get_end_point()
+    with pytest.raises(ValueError, match="working mode"):
+        robot.set_motor_angles(0.5, 0.5)  # left elbow folded inwards
+    assert robot.get_end_point() == end_point

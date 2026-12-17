@@ -12,8 +12,13 @@ DEFAULT_CONFIG_PATH: Path = Path(__file__).resolve().parent.parent / "config.yam
 @dataclass(frozen=True)
 class AppConfig:
     title: str = "Writing Robot"
-    width: int = 900
-    height: int = 800
+    width: int = 1280
+    height: int = 820
+    theme: str = "dark"  # first start only; afterwards the last choice is remembered
+
+    def __post_init__(self) -> None:
+        if self.theme not in ("dark", "light"):
+            raise ValueError(f"app.theme must be 'dark' or 'light', got {self.theme!r}")
 
 
 @dataclass(frozen=True)

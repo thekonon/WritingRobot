@@ -24,15 +24,15 @@ def test_export_is_up_to_date(tmp_path):
     [
         ("A,B,10,/,65,0,16384,0,X,too long", "length"),
         ("A,B,10,/,32,40,100,0,X,past end of frame", "do not fit"),
-        ("A,B,10,/,3,0,9,0,X,range too big", "value range"),
-        ("A,B,10,/,3,0,8,9,X,init outside range", "initial value"),
-        ("A,B,2048,/,3,0,8,0,X,extended id", "11-bit"),
-        ("A,B,10,/,3,0,8,0,X", "columns"),
-        ("A,B,ten,/,3,0,8,0,X,not a number", "invalid literal"),
+        ("A,B,10,/,3,0,8,0,X,max above 2^n-1", "value range"),
+        ("A,B,10,/,3,0,7,8,X,init outside range", "initial value"),
+        ("A,B,2048,/,3,0,7,0,X,extended id", "11-bit"),
+        ("A,B,10,/,3,0,7,0,X", "columns"),
+        ("A,B,ten,/,3,0,7,0,X,not a number", "invalid literal"),
     ],
 )
 def test_bad_rows_raise_with_line_number(tmp_path, row, message):
     path = tmp_path / "bad.csv"
-    path.write_text(HEADER + "Ok,Sig,10,/,3,0,8,0,X,fine\n" + row + "\n")
+    path.write_text(HEADER + "Ok,Sig,10,/,3,0,7,0,X,fine\n" + row + "\n")
     with pytest.raises(ValueError, match=rf"bad\.csv:3: .*{message}"):
         KMatrix(path)
