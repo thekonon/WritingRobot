@@ -13,7 +13,7 @@ open questions at the bottom).
 ## Phase 1 – Correctness & hygiene
 
 ### P-02 Make `set_end_point` atomic and handle unreachable points in the GUI
-- **Status:** `proposed`
+- **Status:** `approved`
 - **Fixes:** B-01, B-04
 - **What:** Compute the IK into local variables first, and only then commit `_r_m` and the
   angles. In `DrawingWidget`, catch `ValueError` and keep the last valid pose. Optionally
@@ -22,7 +22,7 @@ open questions at the bottom).
 - **Your notes:**
 
 ### P-03 Remove the angle snap, normalise with 2π
-- **Status:** `proposed`
+- **Status:** `approved`
 - **Fixes:** B-02, B-03
 - **What:** Remove the `abs(angle) > 0.05` snap and use `% math.tau`. The current expected
   values in `test_robot.py` are approximate (±4 %), so they should still pass. Add a test
@@ -31,7 +31,7 @@ open questions at the bottom).
 - **Your notes:**
 
 ### P-07 Make the CAN matrix generator a proper script and fix the CSV
-- **Status:** `proposed`
+- **Status:** `approved`
 - **Fixes:** B-07, CSV discrepancies 1–2 in [04](04_communication.md#known-discrepancies)
 - **What:** Add a `__main__` guard and paths relative to the script file. Raise an error on
   bad rows instead of skipping them silently. Set `Set_stepps` length 65 → 14 (or tell me
@@ -40,7 +40,7 @@ open questions at the bottom).
 - **Your notes:**
 
 ### P-08 Clean up dependencies and project config
-- **Status:** `proposed`
+- **Status:** `approved`
 - **What:**
   - Convert `requirements.txt` to UTF-8 and keep only runtime deps:
     `PySide6`, `pyqtgraph`, `numpy`, `python-can`.
@@ -53,7 +53,7 @@ open questions at the bottom).
 - **Your notes:**
 
 ### P-10 Fill test gaps for `src`
-- **Status:** `proposed`
+- **Status:** `approved`
 - **What:** Tests for the FK↔IK round trip over a grid of reachable points, for tip closure,
   for robot state after a failed `set_end_point`, and for `get_limits` (non-empty, inside the
   reach circles). Replace the commented-out mock tests.
@@ -65,7 +65,7 @@ open questions at the bottom).
 ## Phase 2 – Consolidate into one app
 
 ### P-01 Retire the legacy `gui/` package
-- **Status:** `proposed`
+- **Status:** `approved`
 - **What:**
   1. Port into `src/`: the CAN handler (→ `src/communication/`, see P-05), the
      angle/step encoders, and `MotorDial` (→ `src/gui/motor_dial.py`, which is empty today).
@@ -78,18 +78,18 @@ open questions at the bottom).
 - **Your notes:**
 
 ### P-04 Single robot configuration source
-- **Status:** `proposed`
+- **Status:** `approved`
 - **What:** One `RobotConfig` (frozen dataclass: lengths, start point, and later
   steps/rev and microstepping). Option A: keep it in `src/constants.py`. Option B: load it
   from a `config.yaml` next to `main.py`, with fallback to the defaults. The GUI uses
   `appSettings` for the window size. `Robot` takes a config instead of mutating
   `self.settings.LENGTHS`.
-- **Decision needed:** A or B?
+- **Decision needed:** B
 - **Effort:** S
 - **Your notes:**
 
 ### P-09 GUI tidy-up
-- **Status:** `proposed`
+- **Status:** `approved`
 - **What:** Rename `self.layout` → `self.main_layout`. Move `show()` to `main.py`. Replace the
   `from ..logger import *` imports with explicit ones. Remove the import-order trap in
   `src/__init__.py`. Write `log.log` to a `logs/` folder.
@@ -107,7 +107,7 @@ open questions at the bottom).
 - **Your notes:**
 
 ### P-12 Correct workspace boundary
-- **Status:** `proposed`
+- **Status:** `approved`
 - **What:** Compute the real singular boundary for any l2 ≠ l4 (the point on segment A→P at
   distance l2 from A, instead of the midpoint). Alternatively, compute the reachable area by
   sampling the plane and shade it.
@@ -167,13 +167,13 @@ open questions at the bottom).
 Answer inline:
 
 - **Q1 – Steps per revolution and microstepping?** (e.g. 200 steps × 16 µsteps, any gearbox/belt ratio?)
-  - Answer:
+  - Answer: yes, there is gear ratio, put it into config, i need to find out what it is, put 3 as default
 - **Q2 – `Set_motors` meaning:** an absolute target step (signed int32?) or a relative delta?
   Little-endian?
-  - Answer:
+  - Answer: absolute as default, add flag relative=false as default
 - **Q3 – Zero reference:** what motor angle φ1/φ3 corresponds to step 0? Is there a homing
   procedure or end stops?
-  - Answer:
+  - Answer: Everything is calculated from X axis, there  is no homing procedure yet. 
 - **Q4 – Streaming model:** should the app stream individual points (the MCU's TCurve smooths
   each move), or send whole paths/trajectories later (e.g. for drawing SVGs)?
-  - Answer:
+  - Answer: Thats still open point, but i think i need to send less points due to CAN limitation and do the smooting via TCurve lib in the MCU
