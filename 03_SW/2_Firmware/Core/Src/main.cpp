@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "can_comm.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -123,6 +123,9 @@ int main(void)
 	/* Initialize interrupts */
 	MX_NVIC_Init();
 	/* USER CODE BEGIN 2 */
+	// CAN link to the ControlApp. Fails without a connected bus; the rest keeps running.
+	can_comm::init(&hcan);
+
 	// Enable interrupts
 	HAL_TIM_Base_Start_IT(&htim2);
 
@@ -156,8 +159,10 @@ int main(void)
 		/* USER CODE END WHILE */
 
 		/* USER CODE BEGIN 3 */
+		can_comm::process();
+
 		HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-		HAL_Delay(500);
+		HAL_Delay(1000);
 	}
 	/* USER CODE END 3 */
 }

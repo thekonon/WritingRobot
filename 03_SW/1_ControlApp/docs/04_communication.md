@@ -6,9 +6,11 @@
 |-------|-------|
 | Protocol definition | `src/datamatrix/MotorCAN.csv`: validated by the generator. `Value Range` = **maximum value** (Q5). Byte order and signedness still undefined. |
 | App-side sender | GUI **Connect** → `CanMotorLink` (`src/gui/motor_link.py`) → `src/communication/can_handler.py`. Sends both motor angles at most every 20 ms (newest wins). The format is **interim**: ID 0 and degrees, not the CSV protocol. |
-| Firmware receiver | **missing**: CAN is initialised but never started, and no RX handling (P-13) |
+| Firmware receiver | **CAN layer ready** (`2_Firmware/Core/Src/can_comm.cpp`, `can_protocol.cpp`): receives `Set_motors`, `Set_stepps`, `Req_mcu` and answers with `Config_*`. Targets don't move the motors yet (rest of P-13). Ignores the interim ID 0. |
 
-So the GUI already streams angles, but the robot can't understand them yet. Next: P-05 (CSV protocol, steps) and P-13 (firmware RX).
+So the GUI already streams angles, but the robot can't understand them yet: the firmware speaks
+the CSV protocol, the app still sends the interim format. Next: P-05 (CSV protocol, steps) and the
+rest of P-13 (targets → stepping).
 
 ## Physical / link settings
 
@@ -33,6 +35,10 @@ IDs below are **decimal**, as in the CSV.
 
 Not defined in the CSV: byte order (Intel/little-endian vs Motorola) and the signedness of
 `Set_motors`. The step ↔ angle relation is given by `config.yaml → motor`.
+
+**Firmware assumption (must match P-05):** Intel / little-endian. Start bit *n* is bit *n* % 8 of
+byte *n* / 8, so `int.from_bytes(data, "little") >> start` reads a signal. `Set_motors` is decoded
+as unsigned 32-bit, as the CSV range says. MCU → App values above the CSV maximum are clamped.
 
 ### Validation (generator)
 

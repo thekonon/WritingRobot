@@ -3,6 +3,16 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – Firmware CAN layer (part of P-13)
+
+- **Firmware (`03_SW/2_Firmware`):** new `can_protocol.h/.cpp` (encode/decode of all
+  `MotorCAN.csv` messages, Intel byte order, no HAL so it can be tested on a PC) and
+  `can_comm.h/.cpp` (16-bit list filter for IDs 10/15/50, `HAL_CAN_Start`, FIFO0 RX interrupt,
+  `Req_mcu` → `Config_*` replies). Hooked into `main.cpp` (`init` + `process`) inside USER CODE blocks.
+- **Verified:** full ARM build (12.9 KB / 32 KB flash); byte layout of all 7 messages matches an
+  independent Python reference. Not yet tested on hardware.
+- **Open:** `Set_motors` → TCurve stepping; the app side (P-05) must use the same byte order.
+
 ## 2026-12-17 – 100 % test coverage
 
 - **Tests:** 61 new tests (117 → 178) covering every line of `src/`. New files `test_mixins.py`,

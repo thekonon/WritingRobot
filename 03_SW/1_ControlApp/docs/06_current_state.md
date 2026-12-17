@@ -10,8 +10,8 @@ The app is a **polished control GUI** for the five-bar robot:
 - **Structure:** MVVM, covered by headless GUI tests.
 
 What is still missing before it can drive the real robot is the **protocol**. It currently sends
-the interim format (ID 0, degrees) instead of `Set_motors` steps (P-05). The firmware can't
-receive CAN yet either (P-13).
+the interim format (ID 0, degrees) instead of `Set_motors` steps (P-05). The firmware now
+receives the CSV protocol, but doesn't drive the motors from it yet (rest of P-13).
 
 | Area | Maturity |
 |------|----------|
@@ -23,7 +23,7 @@ receive CAN yet either (P-13).
 | Theming | ✅ dark/light design tokens, remembered between sessions |
 | CAN communication | 🟡 Connect/Disconnect and throttled sending work (virtual bus tested), but the format is interim (P-05) |
 | Protocol definition | 🟡 CSV validated with max-value semantics (Q5); byte order and signedness still undefined |
-| Firmware side | 🔴 no CAN reception (P-13) |
+| Firmware side | 🟡 CAN RX/TX of the CSV protocol works (host-tested encoding); targets not yet fed to the stepping (P-13) |
 | Config | ✅ `config.yaml` → `src/config.py`; UI preferences in QSettings |
 | Packaging / tooling | ✅ UTF-8 runtime/dev requirements, pytest config; runtime deps down to 3 packages |
 

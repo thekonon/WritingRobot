@@ -35,6 +35,10 @@ Bug IDs (B-xx) refer to [06_current_state.md](06_current_state.md).
   interrupt that decodes `Set_motors` and feeds the targets into the TCurve stepping. Listed
   here because without it P-05/P-06 can't be tested on hardware.
 - **Effort:** M
+- **Progress (2026-12-17, on request):** CAN layer done: `Core/Inc|Src/can_protocol.*` (CSV
+  messages, Intel byte order) and `can_comm.*` (filter IDs 10/15/50, `HAL_CAN_Start`, RX
+  interrupt, `Req_mcu` replies). **Still open:** feeding `Set_motors` targets into the TCurve
+  stepping (`can_comm::takeSetMotors` is ready, nothing calls it yet).
 - **Your notes:**
 
 ### P-14 Fix CAN IDs in `01_Doc/TECHNICAL_DOCS.md`
