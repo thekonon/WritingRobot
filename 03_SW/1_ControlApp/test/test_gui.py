@@ -517,3 +517,26 @@ def test_run_starts_the_event_loop(monkeypatch):
     monkeypatch.setattr(app_module, "create_main_window", lambda config: FakeWindow())
     assert app_module.run(Config()) == 7
     assert calls == ["Writing Robot", "shown"]
+
+
+def test_robot_info_line(window):
+    from src.gui.motor_link import RobotInfo
+    from src.gui.sidebar import _robot_info_text
+
+    label = window.sidebar.robot_label
+    assert label.isHidden()
+    window.vm.robotInfoChanged.emit(RobotInfo(frames_sent=3))
+    assert not label.isHidden() and label.objectName() == "ErrorText"
+    assert "No answer from the robot yet (sent 3 · received 0)" in label.text()
+
+    answering = RobotInfo(5, 4, (0, 1), (12, 34), (4, 4), 0.2)
+    window.vm.robotInfoChanged.emit(answering)
+    assert label.objectName() == "Mono"
+    assert label.text() == "Robot answers · sent 5 · received 4\nfirmware 0.1 · 1/16 step · steps L 12 R 34"
+
+    window.vm.robotInfoChanged.emit(RobotInfo(9, 4, seconds_since_reply=5.0))
+    assert label.objectName() == "ErrorText"
+    assert _robot_info_text(RobotInfo(9, 4, seconds_since_reply=5.0)) == "Robot silent for 5 s (sent 9 · received 4)"
+
+    window.vm.robotInfoChanged.emit(None)
+    assert label.isHidden()

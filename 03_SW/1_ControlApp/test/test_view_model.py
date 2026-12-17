@@ -33,6 +33,9 @@ class FakeLink:
     def keep_alive(self) -> None:
         self.pings += 1
 
+    def poll(self):
+        return None
+
 
 @pytest.fixture
 def vm(qapp):
@@ -238,3 +241,26 @@ def test_ink_trail_is_capped(vm, monkeypatch):
 
 def test_clamping_needs_a_reachable_start(vm):
     assert vm._furthest_reachable((500, 500), (25, 150)) is None
+
+
+def test_robot_info_is_polled_while_connected_and_cleared_after(vm):
+    info = object()
+    vm.link.poll = lambda: info
+    received = collect(vm.robotInfoChanged)
+    vm._keep_alive_timer.setInterval(10)
+    vm.connect_link()
+    QTest.qWait(40)
+    assert received and received[-1] is info
+    vm.disconnect_link()
+    assert received[-1] is None
+
+
+def test_failing_poll_reports_lost_connection(vm):
+    def broken():
+        raise ConnectionError("the RTT server closed the connection")
+
+    vm.link.poll = broken
+    vm._keep_alive_timer.setInterval(10)
+    vm.connect_link()
+    QTest.qWait(40)
+    assert vm.link_state is LinkState.ERROR

@@ -3,6 +3,17 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – Link diagnostics
+
+- **Found:** "nothing happens on Connect" was RTT without a running OpenOCD server; the board itself
+  runs the new firmware (RTT block found at 0x20000568).
+- **App:** the UART/RTT links now read the robot's replies (`poll()` → `RobotInfo`); the Connection
+  card shows whether and what the robot answers. Keep-alive asks for `Config_cur_step`. The RTT link
+  starts/stops OpenOCD itself (`rtt.start_server`, `rtt.openocd`, `rtt.firmware_dir`), output in
+  `logs/openocd.log`. Connection events are logged at INFO; tests log to a temp folder.
+- **Verified on the board:** Connect over RTT started OpenOCD in 1.2 s; the robot answered firmware
+  0.1, 1/16 microstepping, steps 0/0, and every keep-alive. 216 tests, 100 % coverage.
+
 ## 2026-12-17 – Link status LED
 
 - **Firmware:** `updateStatusLed()` in `main.cpp`: slow blink = no PC, double flash = UART,

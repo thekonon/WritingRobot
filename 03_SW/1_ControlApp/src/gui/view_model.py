@@ -53,6 +53,7 @@ class RobotViewModel(QObject):
     inkChanged = Signal(bool)
     linkStateChanged = Signal(object, str)  # LinkState, message
     linkChanged = Signal(str)  # name of the newly selected link
+    robotInfoChanged = Signal(object)  # RobotInfo | None: what the robot answered (None = nothing to show)
 
     def __init__(
         self,
@@ -186,6 +187,7 @@ class RobotViewModel(QObject):
             self.logger.error("Connecting failed: %s", ex)
             self._set_link_state(LinkState.ERROR, str(ex))
             return
+        self.logger.info("Connected: %s", self.link.description)
         self._set_link_state(LinkState.CONNECTED, self.link.description)
         self._queue_send()  # bring the robot to the pose on screen
 
@@ -195,6 +197,7 @@ class RobotViewModel(QObject):
         try:
             self.link.close()
         finally:
+            self.logger.info("Disconnected: %s", self.link.description)
             self._set_link_state(LinkState.DISCONNECTED, "")
 
     def select_link(self, name: str) -> bool:
@@ -271,9 +274,12 @@ class RobotViewModel(QObject):
     def _send_keep_alive(self) -> None:
         try:
             self.link.keep_alive()
+            info = self.link.poll()
         except Exception as ex:
-            self.logger.error("Keep-alive failed: %s", ex)
+            self.logger.error("Connection lost: %s", ex)
             self._set_link_state(LinkState.ERROR, f"Connection lost: {ex}")
+            return
+        self.robotInfoChanged.emit(info)
 
     def _set_link_state(self, state: LinkState, message: str) -> None:
         if state is LinkState.CONNECTED:
@@ -282,6 +288,8 @@ class RobotViewModel(QObject):
             self._keep_alive_timer.stop()
         self._link_state = state
         self.linkStateChanged.emit(state, message)
+        if state is not LinkState.CONNECTED:
+            self.robotInfoChanged.emit(None)
 
 
 def _lerp(a: Point, b: Point, t: float) -> Point:

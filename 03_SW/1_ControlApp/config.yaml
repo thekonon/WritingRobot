@@ -31,6 +31,9 @@ serial:                # UART straight to the STM32: USART2, PA2 = TX, PA3 = RX,
   port: COM1           # Windows: COMx (Device Manager), Linux: /dev/ttyUSB0
   baudrate: 115200
 
-rtt:                   # over the ST-Link; start the server first: openocd -f openocd.cfg -f rtt_server.cfg
+rtt:                   # over the ST-Link (no extra wires)
   host: 127.0.0.1
   port: 9090
+  start_server: true   # Connect starts OpenOCD (openocd -f openocd.cfg -f rtt_server.cfg) if it isn't running
+  openocd: ""          # path to openocd; empty = PATH, then the xPack install in %APPDATA%
+  firmware_dir: ../2_Firmware   # where openocd.cfg and rtt_server.cfg are; relative to this file

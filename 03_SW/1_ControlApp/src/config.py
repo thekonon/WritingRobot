@@ -83,6 +83,9 @@ class RttConfig:
 
     host: str = "127.0.0.1"
     port: int = 9090
+    start_server: bool = True  # start OpenOCD on Connect if nothing listens on the port
+    openocd: str = ""  # path to openocd; "" = PATH, then the xPack install in %APPDATA%
+    firmware_dir: str = "../2_Firmware"  # holds openocd.cfg + rtt_server.cfg; relative to config.yaml
 
 
 @dataclass(frozen=True)

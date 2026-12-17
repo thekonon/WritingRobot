@@ -26,11 +26,38 @@ from ..mechanics.robot import Point
 from .recording import SPEEDS, MotionRecorder, MotionState
 from .smoothing import PenSmoother
 from .theme import Theme
+from .motor_link import RobotInfo
 from .view_model import LinkState, Pose, RobotViewModel
 from .widgets.angle_dial import AngleDial
 from .widgets.basic import Card, StatusDot, ToggleSwitch
 
 SIDEBAR_WIDTH: int = 330
+NO_REPLY_WARNING_S: float = 2.0  # robot line turns red after this long without an answer
+
+
+def _robot_info_text(info: RobotInfo) -> str:
+    """Two lines for the Connection card: does the robot answer, and what did it say."""
+    traffic = f"sent {info.frames_sent} · received {info.frames_received}"
+    if info.seconds_since_reply is None:
+        return (
+            f"No answer from the robot yet ({traffic}).\n"
+            "Firmware flashed? UART: TX↔RX crossed, GND, port and baud rate."
+        )
+    lines = []
+    if info.seconds_since_reply > NO_REPLY_WARNING_S:
+        lines.append(f"Robot silent for {info.seconds_since_reply:.0f} s ({traffic})")
+    else:
+        lines.append(f"Robot answers · {traffic}")
+    details = []
+    if info.firmware is not None:
+        details.append(f"firmware {info.firmware[0]}.{info.firmware[1]}")
+    if info.microstepping is not None:
+        details.append(f"1/{2 ** info.microstepping[0]} step")
+    if info.steps is not None:
+        details.append(f"steps L {info.steps[0]} R {info.steps[1]}")
+    if details:
+        lines.append(" · ".join(details))
+    return "\n".join(lines)
 
 
 class Sidebar(QScrollArea):
@@ -141,7 +168,25 @@ class Sidebar(QScrollArea):
         self.error_label.setWordWrap(True)
         self.error_label.hide()
         card.body.addWidget(self.error_label)
+
+        # What the robot answers (UART/RTT): proof that the link works both ways
+        self.robot_label = QLabel()
+        self.robot_label.setObjectName("Mono")
+        self.robot_label.setWordWrap(True)
+        self.robot_label.hide()
+        card.body.addWidget(self.robot_label)
+        self.vm.robotInfoChanged.connect(self._on_robot_info)
         return card
+
+    def _on_robot_info(self, info: RobotInfo | None) -> None:
+        self.robot_label.setVisible(info is not None)
+        if info is None:
+            return
+        silent = info.seconds_since_reply is None or info.seconds_since_reply > NO_REPLY_WARNING_S
+        self.robot_label.setObjectName("ErrorText" if silent else "Mono")
+        self.robot_label.style().unpolish(self.robot_label)
+        self.robot_label.style().polish(self.robot_label)
+        self.robot_label.setText(_robot_info_text(info))
 
     def _build_pen_card(self) -> Card:
         card = Card("Pen position")

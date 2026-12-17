@@ -58,6 +58,20 @@ Notes:
 - A motor turning the wrong way: flip `MOTOR_LEFT_INVERT` / `MOTOR_RIGHT_INVERT` in `main.cpp`.
 - No acceleration ramp yet: if the motors stall, raise `STEP_INTERVAL_TICKS`.
 
+### Debugging a link
+
+- **Connection card, robot line:** on Connect the app asks for everything (`Req_mcu` all flags),
+  then for the step counters with every keep-alive, and shows the answers: *Robot answers · sent N ·
+  received M* plus firmware version, microstepping and step counters. Red *No answer from the robot
+  yet* means frames go out but nothing comes back; red *Robot silent for N s* means it stopped.
+- **RTT starts OpenOCD by itself** (`rtt.start_server: true`): when nothing listens on `rtt.port`,
+  Connect runs `openocd -f openocd.cfg -f rtt_server.cfg` in `rtt.firmware_dir` and stops it on
+  Disconnect. OpenOCD is found via `rtt.openocd`, then PATH, then the xPack install. Its output is in
+  `logs/openocd.log`; if it fails, its `Error` lines appear in the Connection card. While the app
+  holds the ST-Link, VS Code can't flash: disconnect first.
+- **`logs/log.log`** now also records Connect / Disconnect, the robot's firmware version and the
+  OpenOCD start (INFO). The test suite logs into a temporary folder instead.
+
 ### Status LED (PC13)
 
 | Pattern (repeats every second) | Meaning |
@@ -66,9 +80,8 @@ Notes:
 | **double flash** | **UART** link: a valid frame arrived within the last 1.5 s |
 | triple flash | RTT link (ST-Link) |
 
-While connected over UART/RTT the app sends a keep-alive every 0.5 s (`Req_mcu` with no flags:
-a valid frame the firmware counts but doesn't answer), so the pattern also holds while the pen
-rests. Frames with a bad CRC don't count, so a wrong baud rate or swapped TX/RX keeps the slow blink.
+While connected over UART/RTT the app sends a keep-alive every 0.5 s (`Req_mcu` asking for
+`Config_cur_step`), so the pattern also holds while the pen rests. Frames with a bad CRC don't count, so a wrong baud rate or swapped TX/RX keeps the slow blink.
 
 ## Message matrix (`MotorCAN.csv`)
 

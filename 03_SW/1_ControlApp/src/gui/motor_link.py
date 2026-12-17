@@ -6,13 +6,33 @@ in one place, app.py. This is the *dependency inversion* principle: high-level
 code depends on an abstraction, not on python-can.
 """
 
+import glob
 import math
+import os
+import shutil
 import socket
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from ..communication import CANCommunicationHandler, Calculations, MotorUnits
 from ..communication import stream_protocol as sp
-from ..config import CanConfig, MotorConfig, RttConfig, SerialConfig
+from ..config import DEFAULT_CONFIG_PATH, CanConfig, MotorConfig, RttConfig, SerialConfig
+from ..logger import get_logger, log_dir
+
+
+@dataclass(frozen=True)
+class RobotInfo:
+    """What the robot has told us so far (shown in the Connection card)."""
+
+    frames_sent: int = 0
+    frames_received: int = 0
+    firmware: tuple[int, int] | None = None  # Config_firmware (major, minor)
+    steps: tuple[int, int] | None = None  # Config_cur_step (left, right), 14 bits
+    microstepping: tuple[int, int] | None = None  # Config_steps, log2 of the divisor
+    seconds_since_reply: float | None = None  # None = no reply yet
 
 
 class MotorLink(Protocol):
@@ -38,6 +58,10 @@ class MotorLink(Protocol):
 
     def keep_alive(self) -> None:
         """Called every KEEP_ALIVE_MS while connected, so the robot can tell the link is up."""
+        ...
+
+    def poll(self) -> RobotInfo | None:
+        """Read what the robot sent. None if this link can't receive (yet)."""
         ...
 
 
@@ -82,18 +106,33 @@ class CanMotorLink:
     def keep_alive(self) -> None:
         """Nothing to do: the firmware's link LED only watches UART and RTT."""
 
+    def poll(self) -> RobotInfo | None:
+        return None  # receiving over CAN comes with P-05
+
 
 class StreamMotorLink:
     """MotorLink over a byte stream to the STM32, bypassing CAN.
 
-    Sends the MotorCAN.csv ``Set_motors`` message (absolute steps) wrapped in a
-    stream frame (see communication/stream_protocol.py). Subclasses only open and
-    close the transport.
+    Sends the MotorCAN.csv messages wrapped in stream frames (communication/stream_protocol.py):
+    ``Set_motors`` in absolute steps, and ``Req_mcu`` to make the robot answer. On connect it
+    asks for everything (firmware version, microstepping, lengths, steps); every keep-alive asks
+    for the step counters, so poll() shows a live, two-way link. Subclasses open the transport.
     """
 
     def __init__(self, motor: MotorConfig) -> None:
         self.units = MotorUnits(motor)
-        self._transport: Any = None  # anything with write(bytes) and close()
+        self.logger = get_logger()
+        self._transport: Any = None  # write(bytes), read_available() -> bytes, close()
+        self._decoder = sp.FrameDecoder()
+        self._reset_info()
+
+    def _reset_info(self) -> None:
+        self._sent = 0
+        self._received = 0
+        self._firmware: tuple[int, int] | None = None
+        self._steps: tuple[int, int] | None = None
+        self._microstepping: tuple[int, int] | None = None
+        self._last_reply: float | None = None
 
     @property
     def description(self) -> str:
@@ -118,12 +157,59 @@ class StreamMotorLink:
         self._write(sp.encode_frame(sp.ID_SET_MOTORS, payload))
 
     def keep_alive(self) -> None:
-        """Req_mcu with no flags: a valid frame the firmware counts (link LED) but doesn't answer."""
+        """Ask for the step counters: the firmware's LED shows the link, and the reply proves it works."""
         if self._transport is not None:
-            self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload()))
+            self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True)))
+
+    def poll(self) -> RobotInfo | None:
+        if self._transport is not None:
+            for frame in self._decoder.feed(self._transport.read_available()):
+                self._handle(frame)
+        age = None if self._last_reply is None else time.monotonic() - self._last_reply
+        return RobotInfo(self._sent, self._received, self._firmware, self._steps, self._microstepping, age)
+
+    # --------------------------------------------------------------- internals
+    def _connected(self, transport: Any) -> None:
+        """Subclasses call this once the transport is open."""
+        self._transport = transport
+        self._decoder = sp.FrameDecoder()
+        self._reset_info()
+        # Ask for everything once: the firmware version proves the robot answers
+        self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True)))
 
     def _write(self, frame: bytes) -> None:
         self._transport.write(frame)
+        self._sent += 1
+
+    def _handle(self, frame: sp.Frame) -> None:
+        if frame.msg_id < sp.ID_CONFIG_STEPS:
+            return  # not from the MCU (e.g. our own frames echoed back)
+        self._received += 1
+        self._last_reply = time.monotonic()
+        data = frame.payload
+        if frame.msg_id == sp.ID_CONFIG_FIRMWARE:
+            firmware = (sp.get_signal(data, 0, 8), sp.get_signal(data, 8, 8))
+            if firmware != self._firmware:
+                self.logger.info("Robot firmware %d.%d answers on %s", *firmware, self.description)
+            self._firmware = firmware
+        elif frame.msg_id == sp.ID_CONFIG_CUR_STEP:
+            self._steps = (sp.get_signal(data, 0, 14), sp.get_signal(data, 14, 14))
+        elif frame.msg_id == sp.ID_CONFIG_STEPS:
+            self._microstepping = (sp.get_signal(data, 0, 3), sp.get_signal(data, 3, 3))
+
+
+class _SerialTransport:
+    def __init__(self, port: Any) -> None:
+        self.port = port
+
+    def write(self, data: bytes) -> None:
+        self.port.write(data)
+
+    def read_available(self) -> bytes:
+        return bytes(self.port.read(4096))  # timeout=0: whatever is waiting
+
+    def close(self) -> None:
+        self.port.close()
 
 
 class SerialMotorLink(StreamMotorLink):
@@ -144,34 +230,56 @@ class SerialMotorLink(StreamMotorLink):
             raise ConnectionError("The serial link needs pyserial: pip install -r requirements.txt") from ex
         try:
             # serial_for_url: a normal port name, or a pyserial URL such as loop:// (tests)
-            self._transport = serial.serial_for_url(
+            port = serial.serial_for_url(
                 self.config.port, baudrate=self.config.baudrate, timeout=0, write_timeout=0.5
             )
         except (serial.SerialException, ValueError) as ex:
             raise ConnectionError(
                 f"Could not open {self.config.port}: {ex}. Check the adapter's port in config.yaml → serial."
             ) from ex
+        self._connected(_SerialTransport(port))
 
 
-class _SocketWriter:
-    """Gives a socket the write()/close() of a serial port."""
-
+class _SocketTransport:
     def __init__(self, sock: socket.socket) -> None:
         self.sock = sock
 
     def write(self, data: bytes) -> None:
         self.sock.sendall(data)
 
+    def read_available(self) -> bytes:
+        chunks = []
+        self.sock.setblocking(False)
+        try:
+            while True:
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("the RTT server closed the connection (OpenOCD stopped?)")
+                chunks.append(chunk)
+        except BlockingIOError:
+            pass
+        finally:
+            self.sock.settimeout(1)
+        return b"".join(chunks)
+
     def close(self) -> None:
         self.sock.close()
 
 
+SERVER_START_TIMEOUT_S: float = 10.0
+
+
 class RttMotorLink(StreamMotorLink):
-    """RTT over the ST-Link: OpenOCD serves the firmware's RTT channel 0 on a TCP port."""
+    """RTT over the ST-Link: OpenOCD serves the firmware's RTT channel 0 on a TCP port.
+
+    With ``rtt.start_server`` (default) the link starts OpenOCD itself when nothing listens
+    on the port yet, and stops it again on close. Its output goes to logs/openocd.log.
+    """
 
     def __init__(self, config: RttConfig, motor: MotorConfig) -> None:
         super().__init__(motor)
         self.config = config
+        self._server: subprocess.Popen[bytes] | None = None
 
     @property
     def description(self) -> str:
@@ -179,12 +287,87 @@ class RttMotorLink(StreamMotorLink):
 
     def open(self) -> None:
         try:
-            sock = socket.create_connection((self.config.host, self.config.port), timeout=2)
+            sock = socket.create_connection((self.config.host, self.config.port), timeout=0.5)
         except OSError as ex:
-            raise ConnectionError(
-                f"No RTT server at {self.config.host}:{self.config.port} ({ex}). Start it in the firmware "
-                "folder: openocd -f openocd.cfg -f rtt_server.cfg"
-            ) from ex
+            if not self.config.start_server:
+                raise ConnectionError(
+                    f"No RTT server at {self.config.host}:{self.config.port} ({ex}). Start it in the firmware "
+                    "folder: openocd -f openocd.cfg -f rtt_server.cfg"
+                ) from ex
+            sock = self._start_server_and_connect()
         sock.settimeout(1)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # small frames, send at once
-        self._transport = _SocketWriter(sock)
+        self._connected(_SocketTransport(sock))
+
+    def close(self) -> None:
+        super().close()
+        server, self._server = self._server, None
+        if server is not None:
+            server.terminate()
+            try:
+                server.wait(timeout=3)
+            except subprocess.TimeoutExpired:  # pragma: no cover - OpenOCD normally exits at once
+                server.kill()
+            self.logger.info("RTT server (OpenOCD) stopped")
+
+    # ----------------------------------------------------------- the server
+    def _firmware_dir(self) -> Path:
+        path = Path(self.config.firmware_dir)
+        return path if path.is_absolute() else (DEFAULT_CONFIG_PATH.parent / path).resolve()
+
+    def _find_openocd(self) -> str:
+        if self.config.openocd:
+            return self.config.openocd
+        found = shutil.which("openocd")
+        if found:
+            return found
+        xpacks = os.path.join(os.environ.get("APPDATA", ""), "xPacks", "@xpack-dev-tools", "openocd")
+        candidates = sorted(glob.glob(os.path.join(xpacks, "*", ".content", "bin", "openocd*")))
+        if candidates:
+            return candidates[-1]  # newest version
+        raise ConnectionError(
+            "OpenOCD not found. Install it (npx xpm install --global @xpack-dev-tools/openocd@latest) "
+            "or set rtt.openocd in config.yaml."
+        )
+
+    def _spawn_server(self, log_path: Path) -> "subprocess.Popen[bytes]":
+        firmware = self._firmware_dir()
+        for name in ("openocd.cfg", "rtt_server.cfg"):
+            if not (firmware / name).exists():
+                raise ConnectionError(f"{name} not found in {firmware}. Check rtt.firmware_dir in config.yaml.")
+        command = [self._find_openocd(), "-f", "openocd.cfg", "-f", "rtt_server.cfg"]
+        self.logger.info("Starting RTT server: %s (in %s)", " ".join(command), firmware)
+        with log_path.open("wb") as log:
+            return subprocess.Popen(
+                command,
+                cwd=firmware,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+
+    def _start_server_and_connect(self) -> socket.socket:
+        log_dir().mkdir(exist_ok=True)
+        log_path = log_dir() / "openocd.log"
+        self._server = self._spawn_server(log_path)
+        deadline = time.monotonic() + SERVER_START_TIMEOUT_S
+        while time.monotonic() < deadline:
+            if self._server.poll() is not None:
+                self._server = None
+                raise ConnectionError(f"OpenOCD stopped: {_last_lines(log_path)}")
+            try:
+                return socket.create_connection((self.config.host, self.config.port), timeout=0.5)
+            except OSError:
+                time.sleep(0.2)
+        self.close()
+        raise ConnectionError(f"OpenOCD did not open port {self.config.port}: {_last_lines(log_path)}")
+
+
+def _last_lines(path: Path, count: int = 3) -> str:
+    """The end of OpenOCD's output, where it says what went wrong."""
+    try:
+        lines = [line.strip() for line in path.read_text(errors="replace").splitlines() if line.strip()]
+    except OSError:
+        return "no output"
+    errors = [line for line in lines if line.startswith("Error")] or lines
+    return " / ".join(errors[-count:]) or "no output"
