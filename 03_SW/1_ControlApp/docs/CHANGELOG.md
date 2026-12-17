@@ -1,7 +1,20 @@
 # Changelog
 
 Implemented changes, newest first. Each entry references its proposal from
-[07_proposals.md](07_proposals.md).
+[07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
+
+## 2026-12-17 – Proposals split, drag smoothing, record & replay
+
+- **Docs:** implemented proposals and answered questions moved to
+  [09_done_proposals.md](09_done_proposals.md); 07 now holds only open items (P-05, P-13, P-14, Q4).
+- **P-16 Drag smoothing:** `src/gui/smoothing.py` (`PenSmoother`), slider in the new *Motion* card,
+  lag "string" on the canvas. Default 30 %, stored in QSettings.
+- **P-17 Record & replay:** `src/gui/recording.py` (`MotionRecorder`). Record (R), play (P),
+  speed 0.5–4×, loop, save/open `*.motion.json` (Ctrl+S / Ctrl+O), ghost path layer, REC/▶ badge.
+  Manual input during replay stops it.
+- **Fix found by the new tests:** timers use `time.perf_counter`; `time.monotonic` has only ~16 ms
+  resolution on Windows and stalled the smoother.
+- **Tests:** `test/test_motion.py` (fake clock) + 2 GUI tests. 117 passed.
 
 ## 2026-12-17 – GUI rework, B-08, Q5
 

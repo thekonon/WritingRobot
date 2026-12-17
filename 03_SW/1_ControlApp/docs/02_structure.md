@@ -26,7 +26,9 @@
 │   │   ├── view_model.py       RobotViewModel (state, signals, clamping, ink, CAN throttle), Pose, LinkState
 │   │   ├── motor_link.py       MotorLink interface + CanMotorLink (interim CAN format)
 │   │   ├── main_window.py      MainWindow: canvas + sidebar + status bar, shortcuts, theme
-│   │   ├── sidebar.py          Sidebar: Connection / Pen position / Motors / Drawing cards
+│   │   ├── sidebar.py          Sidebar: Connection / Pen position / Motors / Motion / Drawing cards
+│   │   ├── smoothing.py        PenSmoother: frame-rate-independent exponential drag smoothing
+│   │   ├── recording.py        MotionRecorder: record / replay / save / load pen motion (Sample, MotionState)
 │   │   ├── theme.py            Theme tokens DARK/LIGHT + build_stylesheet()
 │   │   ├── canvas/
 │   │   │   ├── robot_canvas.py RobotCanvas: layered QPainter drawing, drag/pan/zoom/keys
@@ -53,7 +55,8 @@
     ├── test_datamatrix.py      CSV validation, data.c up to date
     ├── test_view_transform.py  camera math
     ├── test_view_model.py      ViewModel logic with a FakeLink (clamp, ink, throttle, errors)
-    └── test_gui.py             real widgets: drag, pan, keys, dial, inputs, connect, theme, render
+    ├── test_motion.py          PenSmoother and MotionRecorder with a fake clock (timing, speed, loop, files)
+    └── test_gui.py             real widgets: drag, pan, keys, dial, inputs, connect, theme, render, smoothing, record/replay
 ```
 
 ## Layers and dependencies

@@ -18,10 +18,20 @@ def window(qapp, tmp_path):
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     window = create_main_window(Config(), settings, FakeLink())
     window.resize(1200, 800)
+    window.smoother.set_smoothing(0)  # direct dragging unless a test turns smoothing on
     window.show()
     QTest.qWaitForWindowExposed(window)
     yield window
     window.close()
+
+
+def wait_until(condition, timeout_ms: int = 3000) -> None:
+    """Run the event loop until condition() is true (PySide6 has no QTest.qWaitFor)."""
+    for _ in range(timeout_ms // 10):
+        if condition():
+            return
+        QTest.qWait(10)
+    raise AssertionError("condition not met in time")
 
 
 def screen_point(window, x, y) -> QPoint:
@@ -110,3 +120,44 @@ def test_canvas_renders(window):
     image = window.canvas.grab().toImage()
     assert not image.isNull()
     assert window.canvas._ink.elementCount() == 21  # set_ink start point + 20 moves
+
+
+def test_smoothed_drag_glides_to_the_mouse(window):
+    window.smoother.set_smoothing(0.5)
+    canvas = window.canvas
+    window.vm.move_pen_to((25, 150))
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=screen_point(window, -20, 140))
+    assert window.vm.pose.end_point == (25, 150)  # lags behind at first
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=screen_point(window, -20, 140))
+    wait_until(lambda: not window.smoother.is_active)
+    assert window.vm.pose.end_point == pytest.approx((-20, 140), abs=1)
+
+
+def test_record_and_replay(window, tmp_path):
+    vm, recorder = window.vm, window.recorder
+    vm.move_pen_to((0, 140))
+    window.toggle_recording()
+    vm.set_ink(True)
+    for x in range(0, 41, 2):
+        vm.move_pen_to((x, 140))
+        QTest.qWait(5)
+    vm.set_ink(False)
+    window.toggle_recording()
+    assert recorder.has_take
+    assert window.sidebar.play_button.isEnabled()
+
+    vm.clear_trail()
+    vm.move_pen_to((30, 100))
+    recorder.set_speed(4.0)
+    window.toggle_playback()
+    wait_until(lambda: recorder.state.value == "idle")
+    assert vm.pose.end_point == pytest.approx((40, 140))
+    assert len(vm.trail) >= 20  # the stroke was redrawn
+    assert vm.ink is False  # ink restored after playback
+
+    path = tmp_path / "take.motion.json"
+    recorder.save(path)
+    recorder.clear()
+    assert not recorder.has_take
+    assert recorder.load(path) == []
+    assert recorder.has_take

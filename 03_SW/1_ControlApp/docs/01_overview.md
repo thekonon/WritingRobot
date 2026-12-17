@@ -62,7 +62,7 @@ Angle 0 of each motor means its arm points along the +X axis. There is no homing
 ### Using the GUI
 
 The window has the **canvas** on the left and a **sidebar** on the right (Connection, Pen
-position, Motors, Drawing). The status bar shows the pen, the motor angles, the cursor and the zoom.
+position, Motors, Motion, Drawing). The status bar shows the pen, the motor angles, the cursor and the zoom.
 
 | Action | How |
 |--------|-----|
@@ -73,6 +73,11 @@ position, Motors, Drawing). The status bar shows the pen, the motor angles, the 
 | Turn a motor | Drag a dial, use the wheel / arrow keys (0.5°, Shift 5°), or type the angle. A pose outside the elbows-out mode flashes red. |
 | Pan / zoom / fit | Right- or middle-drag, or Space + drag / wheel (around the cursor), `+` `-` / **F**, or right double-click |
 | Ink trail | *Ink trail* switch or **I**: the pen draws while it moves. **Ctrl+E** clears it. |
+| Drag smoothing | *Motion → Drag smoothing* slider (0 = off, default 30 %). The pen glides after the mouse instead of copying every jitter. |
+| Record | *● Record* or **R** starts/stops recording every pen move and ink change (from any input). |
+| Replay | *▶ Play* or **P**. Speed 0.5× / 1× / 2× / 4×, *Loop* switch. Any manual move stops the replay. |
+| Save / open a take | *Save…* / *Open…* or **Ctrl+S** / **Ctrl+O**, as `*.motion.json` (default folder `recordings/`). |
+| Recorded path | *Drawing → Recorded path* shows the take as a ghost (solid = ink, dotted = pen-up travel). |
 | Theme | ☀/☾ button or **Ctrl+T** |
 | Connect | *Connect* opens the bus from `config.yaml → can`. Errors are shown in the card. |
 

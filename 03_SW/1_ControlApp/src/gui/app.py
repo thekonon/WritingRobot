@@ -9,6 +9,8 @@ from ..config import Config
 from ..mechanics.robot import Robot
 from .main_window import MainWindow
 from .motor_link import CanMotorLink, MotorLink
+from .recording import MotionRecorder
+from .smoothing import PenSmoother
 from .view_model import RobotViewModel
 
 
@@ -20,7 +22,14 @@ def create_main_window(
     """Build the full GUI. Tests pass their own settings file and a fake link."""
     robot = Robot(config.robot)
     view_model = RobotViewModel(robot, link or CanMotorLink(config.can))
-    return MainWindow(config, view_model, settings or QSettings("WritingRobot", "ControlApp"))
+    smoother = PenSmoother(view_model)
+    recorder = MotionRecorder(view_model)
+    window = MainWindow(
+        config, view_model, smoother, recorder, settings or QSettings("WritingRobot", "ControlApp")
+    )
+    for helper in (view_model, smoother, recorder):
+        helper.setParent(window)  # tie their lifetime to the window
+    return window
 
 
 def run(config: Config) -> int:

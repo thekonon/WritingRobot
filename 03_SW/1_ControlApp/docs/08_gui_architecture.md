@@ -10,7 +10,9 @@ src/gui/
 ├── view_model.py       RobotViewModel + Pose + LinkState (state & logic, no widgets)
 ├── motor_link.py       MotorLink interface + CanMotorLink (hardware boundary)
 ├── main_window.py      Layout, status bar, shortcuts, theme switching
-├── sidebar.py          Cards: connection, pen position, motors, drawing options
+├── sidebar.py          Cards: connection, pen position, motors, motion, drawing options
+├── smoothing.py        PenSmoother: exponential drag smoothing
+├── recording.py        MotionRecorder: record / replay / save / load
 ├── theme.py            Design tokens (colours) + stylesheet generator
 ├── canvas/
 │   ├── transform.py    ViewTransform: world mm ↔ screen px (pure Python)
@@ -211,7 +213,64 @@ QSS can target widgets by object name (`#Card`, `QPushButton#Primary`) or by dyn
 6. Animate with `QVariantAnimation`: it interpolates a number over time and calls you back
    (the switch knob, the dial's red flash, the "fit view" camera move).
 
-## 9. Testing a GUI
+## 9. Drag smoothing: exponential approach (`smoothing.py`)
+
+The mouse jitters and arrives in uneven bursts. `PenSmoother` sits between the canvas and the
+ViewModel: the canvas tells it where the mouse is (`drag_to`), and a 16 ms timer moves the pen a
+fraction of the remaining distance on every tick:
+
+```
+alpha = 1 − exp(−dt / τ)          τ = smoothing × 0.25 s
+pen   = pen + (target − pen) · alpha
+```
+
+- **Why `exp`:** a fixed fraction per tick (`pen += 0.2 · (target − pen)`) depends on the frame
+  rate. If the timer runs late, the pen moves too little. With `1 − exp(−dt/τ)`, two ticks of
+  8 ms give exactly the same result as one tick of 16 ms. After τ the pen has covered 63 % of the
+  way, after 3τ 95 %.
+- **Clock injection:** `PenSmoother(vm, clock=...)` makes tests deterministic. Use
+  `time.perf_counter`, not `time.monotonic` (16 ms resolution on Windows).
+- **Smoothing 0** bypasses the timer, so the old direct behaviour is unchanged.
+- **Edge cases:** when the target is out of reach, the ViewModel clamps each step to the edge.
+  The smoother stops once the pen no longer moves and the mouse is released.
+- **Visible lag:** while it glides, the canvas draws a thin "string" from the pen to the target,
+  so the user understands that the pen follows on purpose.
+
+## 10. Record & replay: one more input source (`recording.py`)
+
+`MotionRecorder` listens to `vm.poseChanged` and `vm.inkChanged`. It doesn't care whether the
+change came from the mouse, a dial, a typed value or the smoother, so **everything** is
+recorded. Each change becomes a `Sample(t, x, y, ink)` with `t` from the injected clock.
+
+Replay is just another input, like the mouse: a timer calls `vm.move_pen_to` and `vm.set_ink`
+for every sample whose time has come (`t ≤ elapsed × speed`). Because it goes through the
+ViewModel, the canvas, dials, status bar **and the CAN throttle** all react exactly as during a
+live drag; nothing in the rest of the app knows about replay.
+
+- **"User takes over":** while playing, the recorder also receives its own pose changes. It sets
+  an `_applying` flag (the `_driving()` context manager) around its own calls. A pose change while
+  the flag is off came from the user, so the replay stops.
+- **State machine:** `MotionState` IDLE → RECORDING → IDLE → PLAYING → IDLE. One `stateChanged`
+  signal drives the sidebar buttons and the canvas badge (`REC 0:03.2` / `▶ 0:01.0 / 0:04.5`).
+- **Start of a pass:** the pen first travels pen-up to the first sample, so a loop never draws a
+  line from the end back to the start. The ink state from before playback is restored afterwards.
+- **File format** (`*.motion.json`, versioned so it can evolve):
+
+  ```json
+  {"format": "writing-robot-motion", "version": 1, "created": "2026-12-17T10:00:00",
+   "lengths": [l1, l2, l3, l4, l5],
+   "samples": [[0.0, 10.0, 140.0, 0], [0.016, 10.4, 140.1, 1]]}
+
+  Each sample is `[t s, x mm, y mm, ink 0/1]`.
+  ```
+
+  `load()` validates everything and raises `ValueError` with a readable message. If the arm
+  lengths differ from the current robot, it still loads and returns a warning for the status bar.
+- **Ghost path:** `takeChanged` → `RobotCanvas.set_ghost(samples)` builds two `QPainterPath`s
+  (ink and pen-up travel) once. They are drawn in the cached static layer, so a 200 000-sample
+  take costs nothing per frame.
+
+## 11. Testing a GUI
 
 - **Pure logic** (`ViewTransform`, `Robot`) is tested like any Python code.
 - **The ViewModel** is a `QObject` without widgets. It is tested by calling its methods and
@@ -233,3 +292,7 @@ QSS can target widgets by object name (`#Card`, `QPushButton#Primary`) or by dyn
 | Add a view toggle | `ToggleSwitch` in `Sidebar` → emit `layerToggled(name, on)` → handle it in `RobotCanvas.set_layer_visible` |
 | Replace the CAN protocol (P-05) | new class with the `MotorLink` members, then change one line in `app.py` |
 | Add a keyboard shortcut | `MainWindow._build_shortcuts` |
+| Change the smoothing range | `MAX_TIME_CONSTANT_S` in `smoothing.py` |
+| Add a replay speed | `SPEEDS` in `recording.py` (the sidebar builds its buttons from it) |
+| Change the take file format | bump `version` in `MotionRecorder.save` and accept both versions in `load` |
+| Export a take as G-code / CAN script | iterate `recorder.samples` – each is `(t, x, y, ink)` in mm |

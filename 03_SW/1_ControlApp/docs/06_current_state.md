@@ -6,6 +6,7 @@ The app is a **polished control GUI** for the five-bar robot:
 - **Canvas:** a zoomable canvas with the exact reachable area, drag-to-move with sliding at the edges, and an ink trail.
 - **Controls:** motor dials, exact X/Y and angle inputs, and dark and light themes.
 - **Connection:** a working Connect button that streams motor angles at ≤ 50 Hz.
+- **Motion:** drag smoothing, and recording / replaying / saving pen motion (replay drives the robot like a live drag).
 - **Structure:** MVVM, covered by headless GUI tests.
 
 What is still missing before it can drive the real robot is the **protocol**. It currently sends
@@ -18,6 +19,7 @@ receive CAN yet either (P-13).
 | Forward kinematics | ✅ consistent with IK everywhere (B-08 fixed), continuity-based branch choice |
 | Visualisation | ✅ custom QPainter canvas, cached static layer, HiDPI, zoom/pan/fit, legend |
 | Interaction | ✅ drag, edge sliding, keyboard nudge, dials, typed values, red-flash feedback |
+| Motion | ✅ exponential drag smoothing, record/replay with speed and loop, JSON takes |
 | Theming | ✅ dark/light design tokens, remembered between sessions |
 | CAN communication | 🟡 Connect/Disconnect and throttled sending work (virtual bus tested), but the format is interim (P-05) |
 | Protocol definition | 🟡 CSV validated with max-value semantics (Q5); byte order and signedness still undefined |

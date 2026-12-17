@@ -125,6 +125,23 @@ def build_stylesheet(t: Theme) -> str:
     QPushButton#Danger:hover {{ border-color: {t.danger}; }}
     QPushButton#Icon {{ padding: 5px 9px; border-radius: 8px; }}
 
+    QPushButton#Segment {{
+        padding: 5px 0px; border-radius: 7px; min-width: 38px;
+        color: {t.text_muted}; font-weight: 600;
+    }}
+    QPushButton#Segment:checked {{
+        background: {t.accent}; border-color: {t.accent}; color: {t.surface};
+    }}
+
+    /* Slider */
+    QSlider::groove:horizontal {{ height: 4px; background: {t.border}; border-radius: 2px; }}
+    QSlider::sub-page:horizontal {{ background: {t.accent}; border-radius: 2px; }}
+    QSlider::handle:horizontal {{
+        background: {t.surface}; border: 2px solid {t.accent};
+        width: 12px; height: 12px; margin: -6px 0; border-radius: 8px;
+    }}
+    QSlider::handle:horizontal:hover {{ background: {t.accent}; }}
+
     /* Number inputs */
     QDoubleSpinBox {{
         background: {t.surface_alt};

@@ -1,4 +1,4 @@
-"""Sidebar: connection, pen position, motor dials and drawing options.
+"""Sidebar: connection, pen position, motor dials, drawing options and motion (smoothing, record/replay).
 
 The sidebar talks to the ViewModel for robot state, and *emits signals* for
 pure view options (fit, layers, theme). MainWindow routes those to the canvas,
@@ -9,17 +9,21 @@ import math
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
 
 from ..mechanics.robot import Point
+from .recording import SPEEDS, MotionRecorder, MotionState
+from .smoothing import PenSmoother
 from .theme import Theme
 from .view_model import LinkState, Pose, RobotViewModel
 from .widgets.angle_dial import AngleDial
@@ -30,12 +34,25 @@ SIDEBAR_WIDTH: int = 330
 
 class Sidebar(QScrollArea):
     fitRequested = Signal()
-    layerToggled = Signal(str, bool)  # "workspace" | "singularity", visible
+    layerToggled = Signal(str, bool)  # "workspace" | "singularity" | "ghost", visible
     themeToggleRequested = Signal()
+    recordToggleRequested = Signal()
+    playToggleRequested = Signal()
+    openRequested = Signal()
+    saveRequested = Signal()
 
-    def __init__(self, view_model: RobotViewModel, theme: Theme, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        view_model: RobotViewModel,
+        recorder: MotionRecorder,
+        smoother: PenSmoother,
+        theme: Theme,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.vm = view_model
+        self.recorder = recorder
+        self.smoother = smoother
         self.theme = theme
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -50,6 +67,7 @@ class Sidebar(QScrollArea):
         layout.addWidget(self._build_connection_card())
         layout.addWidget(self._build_pen_card())
         layout.addWidget(self._build_motor_card())
+        layout.addWidget(self._build_motion_card())
         layout.addWidget(self._build_drawing_card())
         layout.addStretch(1)
         layout.addWidget(self._build_footer())
@@ -57,8 +75,14 @@ class Sidebar(QScrollArea):
         view_model.poseChanged.connect(self._on_pose_changed)
         view_model.linkStateChanged.connect(self._on_link_state)
         view_model.inkChanged.connect(self.ink_switch.setChecked)
+        recorder.stateChanged.connect(self._on_motion_state)
+        recorder.progressChanged.connect(self._on_motion_progress)
+        recorder.takeChanged.connect(lambda: self._on_motion_state(recorder.state))
+        smoother.smoothingChanged.connect(self._on_smoothing_changed)
         self._on_pose_changed(view_model.pose)
         self._on_link_state(view_model.link_state, "")
+        self._on_motion_state(recorder.state)
+        self._on_smoothing_changed(smoother.smoothing)
 
     # ------------------------------------------------------------- building
     def _build_header(self) -> QHBoxLayout:
@@ -159,6 +183,9 @@ class Sidebar(QScrollArea):
         self.singularity_switch = ToggleSwitch(self.theme, True)
         self.singularity_switch.toggled.connect(lambda on: self.layerToggled.emit("singularity", on))
         card.body.addLayout(_switch_row("Singularity", "Upper links aligned", self.singularity_switch))
+        self.ghost_switch = ToggleSwitch(self.theme, True)
+        self.ghost_switch.toggled.connect(lambda on: self.layerToggled.emit("ghost", on))
+        card.body.addLayout(_switch_row("Recorded path", "Preview of the current take", self.ghost_switch))
 
         buttons = QHBoxLayout()
         clear = QPushButton("Clear ink")
@@ -170,6 +197,81 @@ class Sidebar(QScrollArea):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             buttons.addWidget(button)
         card.body.addLayout(buttons)
+        return card
+
+    def _build_motion_card(self) -> Card:
+        card = Card("Motion")
+
+        # Smoothing
+        header = QHBoxLayout()
+        header.addWidget(QLabel("Drag smoothing"))
+        self.smoothing_value = QLabel()
+        self.smoothing_value.setObjectName("Muted")
+        header.addWidget(self.smoothing_value, 0, Qt.AlignmentFlag.AlignRight)
+        card.body.addLayout(header)
+        self.smoothing_slider = QSlider(Qt.Orientation.Horizontal)
+        self.smoothing_slider.setRange(0, 100)
+        self.smoothing_slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.smoothing_slider.setToolTip(
+            "The pen follows the mouse with a soft lag that filters out hand jitter. 0 = off."
+        )
+        self.smoothing_slider.valueChanged.connect(lambda v: self.smoother.set_smoothing(v / 100))
+        card.body.addWidget(self.smoothing_slider)
+
+        # Record / play
+        transport = QHBoxLayout()
+        self.record_button = QPushButton()
+        self.record_button.setToolTip("Record every pen movement  ·  R")
+        self.record_button.clicked.connect(self.recordToggleRequested)
+        self.play_button = QPushButton()
+        self.play_button.setToolTip("Replay the take (it drives the robot too)  ·  P")
+        self.play_button.clicked.connect(self.playToggleRequested)
+        for button in (self.record_button, self.play_button):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            transport.addWidget(button)
+        card.body.addLayout(transport)
+
+        # Speed + loop
+        options = QHBoxLayout()
+        options.setSpacing(4)
+        self.speed_group = QButtonGroup(self)
+        for speed in SPEEDS:
+            button = QPushButton(f"{speed:g}×")
+            button.setObjectName("Segment")
+            button.setCheckable(True)
+            button.setChecked(speed == self.recorder.speed)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip("Replay speed")
+            button.clicked.connect(lambda _=False, v=speed: self.recorder.set_speed(v))
+            self.speed_group.addButton(button)
+            options.addWidget(button)
+        options.addSpacing(10)
+        loop_label = QLabel("Loop")
+        loop_label.setObjectName("Muted")
+        options.addWidget(loop_label)
+        self.loop_switch = ToggleSwitch(self.theme, self.recorder.loop)
+        self.loop_switch.toggled.connect(self.recorder.set_loop)
+        options.addWidget(self.loop_switch)
+        card.body.addLayout(options)
+
+        self.motion_info = QLabel()
+        self.motion_info.setObjectName("Mono")
+        card.body.addWidget(self.motion_info)
+
+        files = QHBoxLayout()
+        self.open_button = QPushButton("Open…")
+        self.open_button.setToolTip("Load a recording  ·  Ctrl+O")
+        self.open_button.clicked.connect(self.openRequested)
+        self.save_button = QPushButton("Save…")
+        self.save_button.setToolTip("Save the recording  ·  Ctrl+S")
+        self.save_button.clicked.connect(self.saveRequested)
+        self.clear_take_button = QPushButton("Clear")
+        self.clear_take_button.setObjectName("Danger")
+        self.clear_take_button.clicked.connect(self.recorder.clear)
+        for button in (self.open_button, self.save_button, self.clear_take_button):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            files.addWidget(button)
+        card.body.addLayout(files)
         return card
 
     def _build_footer(self) -> QLabel:
@@ -191,6 +293,8 @@ class Sidebar(QScrollArea):
             self.ink_switch,
             self.workspace_switch,
             self.singularity_switch,
+            self.ghost_switch,
+            self.loop_switch,
         ):
             widget.set_theme(theme)
         self._update_theme_button()
@@ -225,6 +329,43 @@ class Sidebar(QScrollArea):
         self.connect_button.style().polish(self.connect_button)
         self.error_label.setVisible(state is LinkState.ERROR and bool(message))
         self.error_label.setText(message)
+
+    def _on_smoothing_changed(self, amount: float) -> None:
+        value = round(amount * 100)
+        if self.smoothing_slider.value() != value:
+            self.smoothing_slider.blockSignals(True)
+            self.smoothing_slider.setValue(value)
+            self.smoothing_slider.blockSignals(False)
+        self.smoothing_value.setText("Off" if value == 0 else f"{value} %")
+
+    def _on_motion_state(self, state: MotionState) -> None:
+        recorder = self.recorder
+        recording, playing = state is MotionState.RECORDING, state is MotionState.PLAYING
+        self.record_button.setText("■  Stop" if recording else "●  Record")
+        self.record_button.setObjectName("Danger" if recording else "")
+        self.play_button.setText("■  Stop" if playing else "▶  Play")
+        self.play_button.setObjectName("Primary" if recorder.has_take and not playing else "")
+        for button in (self.record_button, self.play_button):
+            button.style().unpolish(button)
+            button.style().polish(button)
+        self.record_button.setEnabled(not playing)
+        self.play_button.setEnabled(recorder.has_take and not recording)
+        self.save_button.setEnabled(recorder.has_take and state is MotionState.IDLE)
+        self.clear_take_button.setEnabled(recorder.has_take and state is MotionState.IDLE)
+        self.open_button.setEnabled(state is MotionState.IDLE)
+        self._on_motion_progress(0.0 if not recording else recorder.duration, recorder.duration)
+
+    def _on_motion_progress(self, position: float, duration: float) -> None:
+        state = self.recorder.state
+        if state is MotionState.RECORDING:
+            text = f"● recording  {position:6.1f} s"
+        elif state is MotionState.PLAYING:
+            text = f"▶ {position:6.1f} / {duration:.1f} s"
+        elif self.recorder.has_take:
+            text = f"{duration:.1f} s · {len(self.recorder.samples)} samples"
+        else:
+            text = "No recording yet"
+        self.motion_info.setText(text)
 
     # ------------------------------------------------------------ view → vm
     def _on_connect_clicked(self) -> None:

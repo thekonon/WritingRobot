@@ -8,7 +8,11 @@ Rendering is split into layers, bottom to top:
 2. ink     - the trail the pen has drawn (QPainterPath in world coordinates,
              grown point by point, drawn with the world transform)
 3. robot   - links, joints, motor angle arcs, pen tip (a handful of shapes)
-4. overlay - unreachable target, hover read-out
+4. overlay - smoothing "string", unreachable target, hover read-out,
+             recording / playback badge
+
+The recorded path ("ghost") is part of the static layer: it only changes when a
+new take is recorded or loaded.
 
 Moving the pen therefore only repaints layers 2-4 on top of a cached image.
 """
@@ -36,6 +40,8 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ...mechanics.robot import Point
+from ..recording import MotionState, Sample
+from ..smoothing import PenSmoother
 from ..theme import Theme
 from ..view_model import Pose, RobotViewModel
 from .transform import ViewTransform, nice_step
@@ -51,13 +57,26 @@ class RobotCanvas(QWidget):
     viewChanged = Signal(float)  # scale [px/mm]
     hoverChanged = Signal(object)  # world Point | None
 
-    def __init__(self, view_model: RobotViewModel, theme: Theme, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        view_model: RobotViewModel,
+        theme: Theme,
+        smoother: PenSmoother | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.vm = view_model
         self.theme = theme
+        self.smoother = smoother or PenSmoother(view_model, parent=self)
         self.view = ViewTransform()
         self.show_workspace = True
         self.show_singularity = True
+        self.show_ghost = True
+
+        self._ghost_ink = QPainterPath()  # recorded strokes with ink
+        self._ghost_travel = QPainterPath()  # recorded moves without ink
+        self._motion_state = MotionState.IDLE
+        self._motion_progress: tuple[float, float] = (0.0, 0.0)
 
         self._workspace: QPainterPath = reachable_area(view_model.robot)
         self._singularity: QPainterPath = singular_boundary(view_model.robot)
@@ -95,7 +114,24 @@ class RobotCanvas(QWidget):
             self.show_workspace = visible
         elif layer == "singularity":
             self.show_singularity = visible
+        elif layer == "ghost":
+            self.show_ghost = visible
         self._invalidate_static()
+
+    def set_ghost(self, samples: tuple[Sample, ...]) -> None:
+        """Show a recorded take as a faint path (solid = ink, dotted = travel)."""
+        self._ghost_ink, self._ghost_travel = QPainterPath(), QPainterPath()
+        for a, b in zip(samples, samples[1:]):
+            path = self._ghost_ink if b.ink else self._ghost_travel
+            if path.elementCount() == 0 or path.currentPosition() != QPointF(a.x, a.y):
+                path.moveTo(QPointF(a.x, a.y))
+            path.lineTo(QPointF(b.x, b.y))
+        self._invalidate_static()
+
+    def set_motion_status(self, state: MotionState, position: float, duration: float) -> None:
+        self._motion_state = state
+        self._motion_progress = (position, duration)
+        self.update()
 
     def fit_view(self, animate: bool = True) -> None:
         """Show the whole workspace."""
@@ -145,9 +181,11 @@ class RobotCanvas(QWidget):
         painter.drawPixmap(0, 0, self._static_layer())
         painter.setClipPath(self._frame_path())
         self._paint_ink(painter)
+        self._paint_smoothing(painter)
         self._paint_robot(painter)
         self._paint_target(painter)
         self._paint_hover(painter)
+        self._paint_motion_badge(painter)
 
     def _frame_path(self) -> QPainterPath:
         path = QPainterPath()
@@ -191,6 +229,7 @@ class RobotCanvas(QWidget):
         painter.setClipPath(frame)
         self._paint_grid(painter)
         self._paint_workspace(painter)
+        self._paint_ghost(painter)
         self._paint_legend(painter)
         painter.setClipping(False)
         painter.setPen(QPen(t.color("border"), 1))
@@ -274,6 +313,8 @@ class RobotCanvas(QWidget):
         if self.show_singularity:
             items.append(("Singularity", QPen(t.color("text_muted"), 1.5, Qt.PenStyle.DashLine)))
         items.append(("Ink", QPen(t.color("ink"), 2)))
+        if self.show_ghost and not (self._ghost_ink.isEmpty() and self._ghost_travel.isEmpty()):
+            items.append(("Recorded", QPen(t.color("accent", 0.6), 1.6)))
 
         font = _font(8)
         metrics = QFontMetricsF(font)
@@ -296,6 +337,71 @@ class RobotCanvas(QWidget):
             painter.setPen(t.color("text_muted"))
             painter.drawText(QPointF(x + 22, cy + metrics.ascent() / 2 - 1), text)
             x += 26 + metrics.horizontalAdvance(text) + 14
+
+    def _paint_ghost(self, painter: QPainter) -> None:
+        if not self.show_ghost or (self._ghost_ink.isEmpty() and self._ghost_travel.isEmpty()):
+            return
+        painter.save()
+        painter.setTransform(self._world_transform(), True)
+        solid = QPen(self.theme.color("accent", 0.45), 1.6)
+        solid.setCosmetic(True)
+        solid.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.strokePath(self._ghost_ink, solid)
+        dotted = QPen(self.theme.color("accent", 0.35), 1.2, Qt.PenStyle.DotLine)
+        dotted.setCosmetic(True)
+        painter.strokePath(self._ghost_travel, dotted)
+        painter.restore()
+
+    def _paint_smoothing(self, painter: QPainter) -> None:
+        """While smoothing is active, show the 'string' between the pen and where it is heading."""
+        target = self.smoother.target
+        if target is None or self._drag != "pen":
+            return
+        pen_tip = self._screen(self.vm.pose.end_point)
+        spot = self._screen(target)
+        if (spot - pen_tip).manhattanLength() < 3:
+            return
+        painter.setPen(
+            QPen(self.theme.color("accent", 0.5), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        )
+        painter.drawLine(pen_tip, spot)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(spot, 5, 5)
+
+    def _paint_motion_badge(self, painter: QPainter) -> None:
+        """Top-right badge: ● REC 0:03.2 while recording, ▶ progress while playing."""
+        state = self._motion_state
+        if state is MotionState.IDLE:
+            return
+        t = self.theme
+        position, duration = self._motion_progress
+        if state is MotionState.RECORDING:
+            text, token = f"REC  {_clock_text(position)}", "danger"
+        else:
+            text, token = f"▶  {_clock_text(position)} / {_clock_text(duration)}", "accent"
+        font = _font(9, bold=True)
+        metrics = QFontMetricsF(font)
+        box = QRectF(0, 0, metrics.horizontalAdvance(text) + 40, 28)
+        box.moveTopRight(QPointF(self.width() - 14, 14))
+        painter.setPen(QPen(t.color(token, 0.6), 1))
+        painter.setBrush(t.color("surface_alt", 0.95))
+        painter.drawRoundedRect(box, 14, 14)
+        dot = QPointF(box.left() + 16, box.center().y())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(t.color(token))
+        painter.drawEllipse(dot, 4.5, 4.5)
+        painter.setFont(font)
+        painter.setPen(t.color("text"))
+        painter.drawText(
+            box.adjusted(28, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text
+        )
+        if state is MotionState.PLAYING and duration > 0:
+            bar = QRectF(box.left() + 14, box.bottom() - 4, box.width() - 28, 2)
+            painter.setBrush(t.color("border"))
+            painter.drawRoundedRect(bar, 1, 1)
+            bar.setWidth(bar.width() * min(1.0, position / duration))
+            painter.setBrush(t.color(token))
+            painter.drawRoundedRect(bar, 1, 1)
 
     def _paint_ink(self, painter: QPainter) -> None:
         if self._ink.elementCount() < 2:
@@ -438,7 +544,7 @@ class RobotCanvas(QWidget):
                 self._drag_offset = (pen[0] - cursor[0], pen[1] - cursor[1])
             else:
                 self._drag_offset = (0.0, 0.0)
-                self.vm.move_pen_to(cursor)
+                self.smoother.drag_to(cursor)
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
         self._hover = None
         self.hoverChanged.emit(None)
@@ -452,7 +558,7 @@ class RobotCanvas(QWidget):
             self._view_changed()
         elif self._drag == "pen":
             cursor = self.view.to_world(pos.x(), pos.y())
-            self.vm.move_pen_to((cursor[0] + self._drag_offset[0], cursor[1] + self._drag_offset[1]))
+            self.smoother.drag_to((cursor[0] + self._drag_offset[0], cursor[1] + self._drag_offset[1]))
         else:
             self._hover = pos
             self.hoverChanged.emit(self.view.to_world(pos.x(), pos.y()))
@@ -463,8 +569,8 @@ class RobotCanvas(QWidget):
         self._last_mouse = pos
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if self._drag == "pen" and self.vm.target is not None:
-            self.vm.clear_target()  # forget the unreachable spot once the user lets go
+        if self._drag == "pen":
+            self.smoother.release()  # glide to the last target, then forget an unreachable spot
         self._drag = None
         self._hover = event.position()
         self.setCursor(
@@ -503,6 +609,7 @@ class RobotCanvas(QWidget):
             Qt.Key.Key_Down: (0.0, -step),
         }
         if key in moves:
+            self.smoother.cancel()
             self.vm.nudge(*moves[key])
             self.vm.clear_target()
         elif key == Qt.Key.Key_Space and not event.isAutoRepeat():
@@ -568,3 +675,8 @@ def _with_alpha(color: QColor, alpha: float) -> QColor:
     result = QColor(color)
     result.setAlphaF(alpha)
     return result
+
+
+def _clock_text(seconds: float) -> str:
+    minutes, rest = divmod(max(0.0, seconds), 60)
+    return f"{int(minutes)}:{rest:04.1f}"
