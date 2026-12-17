@@ -24,6 +24,7 @@ from ..mechanics.robot import Point, Robot
 from .motor_link import MotorLink
 
 SEND_INTERVAL_MS: int = 20  # max. 50 frames/s on the bus, whatever the mouse does
+KEEP_ALIVE_MS: int = 500  # while connected: tells the firmware the link is up (its LED pattern)
 TRAIL_MIN_STEP_MM: float = 0.25  # don't store ink points closer than this
 TRAIL_MAX_POINTS: int = 50_000
 CLAMP_ITERATIONS: int = 24  # bisection steps → < 1e-5 of the segment length
@@ -82,6 +83,10 @@ class RobotViewModel(QObject):
         self._send_timer.setSingleShot(True)
         self._send_timer.setInterval(SEND_INTERVAL_MS)
         self._send_timer.timeout.connect(self._flush_send)
+
+        self._keep_alive_timer = QTimer(self)
+        self._keep_alive_timer.setInterval(KEEP_ALIVE_MS)
+        self._keep_alive_timer.timeout.connect(self._send_keep_alive)
 
     # ---------------------------------------------------------------- state
     @property
@@ -263,7 +268,18 @@ class RobotViewModel(QObject):
             self.logger.error("Sending failed: %s", ex)
             self._set_link_state(LinkState.ERROR, f"Sending failed: {ex}")
 
+    def _send_keep_alive(self) -> None:
+        try:
+            self.link.keep_alive()
+        except Exception as ex:
+            self.logger.error("Keep-alive failed: %s", ex)
+            self._set_link_state(LinkState.ERROR, f"Connection lost: {ex}")
+
     def _set_link_state(self, state: LinkState, message: str) -> None:
+        if state is LinkState.CONNECTED:
+            self._keep_alive_timer.start()
+        else:
+            self._keep_alive_timer.stop()
         self._link_state = state
         self.linkStateChanged.emit(state, message)
 

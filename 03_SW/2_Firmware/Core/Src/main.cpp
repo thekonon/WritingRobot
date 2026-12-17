@@ -132,6 +132,52 @@ static void applyCommands()
 	                            static_cast<uint16_t>(right < 0 ? 0 : (right > 16383 ? 16383 : right)));
 }
 
+/**
+ * Status LED (PC13): shows whether the PC talks to the board.
+ * One pattern repeats every second, in 10 slots of 100 ms (bit 9 = first slot, 1 = LED on):
+ *
+ *   slow blink     ▇▇▇▇▇_____   nothing received: firmware runs, no PC link
+ *   double flash   ▇_▇_______   UART link: valid frames within the last LINK_TIMEOUT_MS
+ *   triple flash   ▇_▇_▇_____   RTT link (ST-Link)
+ *
+ * The ControlApp sends a keep-alive every 0.5 s while connected, so the pattern
+ * also holds while the pen is not moving. A bad frame (wrong CRC) does not count.
+ */
+static void updateStatusLed()
+{
+	constexpr uint32_t LINK_TIMEOUT_MS = 1500;
+	constexpr uint16_t PATTERN_IDLE = 0b1111100000;
+	constexpr uint16_t PATTERN_UART = 0b1010000000;
+	constexpr uint16_t PATTERN_RTT  = 0b1010100000;
+
+	static uint32_t uartFrames = 0, rttFrames = 0;
+	static uint32_t uartSeen = 0, rttSeen = 0;
+	static bool uartEver = false, rttEver = false;
+	const uint32_t now = HAL_GetTick();
+
+	if (uartLink.framesReceived() != uartFrames)
+	{
+		uartFrames = uartLink.framesReceived();
+		uartSeen = now;
+		uartEver = true;
+	}
+	if (rttLink.framesReceived() != rttFrames)
+	{
+		rttFrames = rttLink.framesReceived();
+		rttSeen = now;
+		rttEver = true;
+	}
+
+	uint16_t pattern = PATTERN_IDLE;
+	if (uartEver && now - uartSeen < LINK_TIMEOUT_MS) pattern = PATTERN_UART;
+	else if (rttEver && now - rttSeen < LINK_TIMEOUT_MS) pattern = PATTERN_RTT;
+
+	const uint32_t slot = (now / 100u) % 10u;
+	const bool on = (pattern >> (9u - slot)) & 1u;
+	// The Blue Pill LED lights when PC13 is low
+	HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, on ? GPIO_PIN_RESET : GPIO_PIN_SET);
+}
+
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
 	if (htim->Instance == TIM2)
@@ -226,7 +272,6 @@ int main(void)
 	/* Infinite loop */
 	/* USER CODE BEGIN WHILE */
 	uint32_t new_period = 200 - 1;   // 200 µs
-	uint32_t lastBlink = HAL_GetTick();
 	while (1)
 	{
 		/* USER CODE END WHILE */
@@ -236,13 +281,7 @@ int main(void)
 		uartLink.process();
 		rttLink.process();
 		applyCommands();
-
-		// Heartbeat LED, without blocking: the links above must be polled often
-		if (HAL_GetTick() - lastBlink >= 500)
-		{
-			lastBlink += 500;
-			HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-		}
+		updateStatusLed();   // blink pattern = which PC link is active
 	}
 	/* USER CODE END 3 */
 }

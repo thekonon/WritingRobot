@@ -17,6 +17,7 @@ class FakeLink:
         self.fail_open = fail_open
         self.is_connected = False
         self.sent: list[tuple[float, float]] = []
+        self.pings = 0
 
     def open(self) -> None:
         if self.fail_open:
@@ -28,6 +29,9 @@ class FakeLink:
 
     def send_motor_angles(self, angle_1: float, angle_2: float) -> None:
         self.sent.append((angle_1, angle_2))
+
+    def keep_alive(self) -> None:
+        self.pings += 1
 
 
 @pytest.fixture
@@ -147,6 +151,31 @@ def test_send_error_is_reported(vm):
     vm.connect_link()
     assert vm.link_state is LinkState.ERROR
     assert states[-1] == (LinkState.ERROR, "Sending failed: bus off")
+
+
+def test_keep_alive_only_while_connected(vm):
+    vm._keep_alive_timer.setInterval(10)
+    QTest.qWait(40)
+    assert vm.link.pings == 0  # not connected
+    vm.connect_link()
+    QTest.qWait(60)
+    assert vm.link.pings >= 2
+    vm.disconnect_link()
+    pings = vm.link.pings
+    QTest.qWait(40)
+    assert vm.link.pings == pings
+
+
+def test_keep_alive_failure_reports_lost_connection(vm):
+    def broken():
+        raise OSError("port gone")
+
+    vm._keep_alive_timer.setInterval(10)
+    vm.link.keep_alive = broken
+    vm.connect_link()
+    QTest.qWait(40)
+    assert vm.link_state is LinkState.ERROR
+    assert not vm._keep_alive_timer.isActive()
 
 
 def two_link_vm():

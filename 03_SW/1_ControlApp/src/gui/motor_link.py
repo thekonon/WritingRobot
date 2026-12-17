@@ -36,6 +36,10 @@ class MotorLink(Protocol):
         """Send motor angles (φ1, φ3) in radians."""
         ...
 
+    def keep_alive(self) -> None:
+        """Called every KEEP_ALIVE_MS while connected, so the robot can tell the link is up."""
+        ...
+
 
 class CanMotorLink:
     """Interim MotorLink over the ported CAN handler (ID 0, angles in degrees).
@@ -75,6 +79,9 @@ class CanMotorLink:
         frame.set_data(Calculations.map_to_data(math.degrees(angle_2)), motor=1)
         self._handler.send_data("MotorDataFrame")
 
+    def keep_alive(self) -> None:
+        """Nothing to do: the firmware's link LED only watches UART and RTT."""
+
 
 class StreamMotorLink:
     """MotorLink over a byte stream to the STM32, bypassing CAN.
@@ -109,6 +116,11 @@ class StreamMotorLink:
             raise ConnectionError("not connected")
         payload = sp.set_motors_payload(self.units.angle_to_steps(angle_1), self.units.angle_to_steps(angle_2))
         self._write(sp.encode_frame(sp.ID_SET_MOTORS, payload))
+
+    def keep_alive(self) -> None:
+        """Req_mcu with no flags: a valid frame the firmware counts (link LED) but doesn't answer."""
+        if self._transport is not None:
+            self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload()))
 
     def _write(self, frame: bytes) -> None:
         self._transport.write(frame)

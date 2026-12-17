@@ -33,6 +33,19 @@ def test_serial_link_sends_set_motors_frames():
     assert frame.payload == sp.set_motors_payload(2400, -4800)
 
 
+def test_stream_keep_alive_is_an_empty_req_mcu():
+    link = SerialMotorLink(SerialConfig(port="loop://"), MOTOR)
+    link.keep_alive()  # not connected: nothing to do
+    link.open()
+    try:
+        link.keep_alive()
+        echoed = link._transport.read(64)
+    finally:
+        link.close()
+    assert echoed == bytes.fromhex("A5 32 00 01 00") + bytes([sp.crc8(bytes.fromhex("32 00 01 00"))])
+    CanMotorLink(CanConfig(interface="virtual")).keep_alive()  # CAN: no-op
+
+
 def test_serial_link_bad_port():
     with pytest.raises(ConnectionError, match="Could not open COM_DOES_NOT_EXIST"):
         SerialMotorLink(SerialConfig(port="COM_DOES_NOT_EXIST"), MOTOR).open()
