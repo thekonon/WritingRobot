@@ -8,11 +8,10 @@
 | Links | Picked in the **Connection** card: **CAN**, **UART** or **RTT (ST-Link)**; start value `config.yaml → connection.link`. Each sends both motor angles at most every 20 ms (newest wins). |
 | App → CAN | `CanMotorLink` → `src/communication/can_handler.py`. Still the **interim** format: ID 0 and degrees (P-05). |
 | App → UART / RTT | `SerialMotorLink` / `RttMotorLink` (`src/gui/motor_link.py`): the CSV `Set_motors` (ID 10) with **absolute steps** (`MotorUnits`), wrapped in a [stream frame](#uart-and-rtt-links-bypassing-can) (P-19). |
-| Firmware | `robot_comm` handles the CSV messages for all links: `can_comm` (CAN RX/TX), `StreamComm` over `Uart2` and `Rtt`. Receives `Set_motors`, `Set_stepps`, `Req_mcu` and answers with `Config_*`. Targets don't move the motors yet (rest of P-13). Ignores the interim ID 0. |
+| Firmware | `robot_comm` handles the CSV messages for all links: `can_comm` (CAN RX/TX), `StreamComm` over `Uart2` and `Rtt`. Receives `Set_motors`, `Set_stepps`, `Req_mcu` and answers with `Config_*`. `Set_motors` drives both motors (P-13, see [Firmware motion](#firmware-motion)). Ignores the interim ID 0. |
 
 So over **UART or RTT** the app and the firmware already speak the same protocol; over CAN the app
-still sends the interim format. Next: P-05 (CAN on the CSV protocol, RX of `Config_*` replies) and
-the rest of P-13 (targets → stepping).
+still sends the interim format. Next: P-05 (CAN on the CSV protocol, RX of `Config_*` replies).
 
 ## Physical / link settings
 
@@ -48,6 +47,16 @@ Notes:
 - The board's `J6 TX/RX` header is **not** a UART: it carries the CAN controller pins PA12/PA11.
   USART1 (PA9/PA10) is not usable either, because PA10 drives `ENABLE_STEPPERS`.
 - The app only sends for now; reading the `Config_*` replies is part of P-05.
+
+## Firmware motion
+
+- `Set_motors` targets are **absolute microsteps**, 0 = arm along +X, 9600 per arm turn
+  (200 × 16 × gear ratio 3). `A4988::moveTo()` steps there at a constant **2000 steps/s**
+  (75 °/s at the arm), set by `STEP_INTERVAL_TICKS` in `main.cpp`; a new target replaces the old one.
+- **No homing:** the first `Set_motors` after an MCU reset only *sets* the step counters. Put the
+  arms in the pose the app shows, then press Connect (the app sends that pose at once).
+- A motor turning the wrong way: flip `MOTOR_LEFT_INVERT` / `MOTOR_RIGHT_INVERT` in `main.cpp`.
+- No acceleration ramp yet: if the motors stall, raise `STEP_INTERVAL_TICKS`.
 
 ## Message matrix (`MotorCAN.csv`)
 

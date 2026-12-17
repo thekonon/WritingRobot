@@ -29,19 +29,6 @@ Bug IDs (B-xx) refer to [06_current_state.md](06_current_state.md).
 - **Effort:** M
 - **Your notes:**
 
-### P-13 Firmware: receive `Set_motors` (outside this app)
-- **Status:** `proposed`
-- **What:** In `03_SW/2_Firmware`: add a CAN filter, call `HAL_CAN_Start`, and add an RX
-  interrupt that decodes `Set_motors` and feeds the targets into the TCurve stepping. Listed
-  here because without it P-05/P-06 can't be tested on hardware.
-- **Effort:** M
-- **Progress (2026-12-17, on request):** CAN layer done: `Core/Inc|Src/can_protocol.*` (CSV
-  messages, Intel byte order) and `can_comm.*` (filter IDs 10/15/50, `HAL_CAN_Start`, RX
-  interrupt, `Req_mcu` replies); since P-19 the handling lives in `robot_comm`, shared with UART
-  and RTT. **Still open:** feeding `Set_motors` targets into the stepping
-  (`robot_comm::takeSetMotors` is ready, nothing calls it yet; the `A4988` class can do the steps).
-- **Your notes:**
-
 ### P-14 Fix CAN IDs in `01_Doc/TECHNICAL_DOCS.md`
 - **Status:** `proposed`
 - **What:** Replace the wrong hex IDs with the values in [04](04_communication.md#message-matrix-motorcancsv),

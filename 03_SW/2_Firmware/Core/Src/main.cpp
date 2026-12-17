@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "can_comm.h"
+#include "robot_comm.h"
 #include "rtt.h"
 #include "stream_comm.h"
 #include "uart2.h"
@@ -35,6 +36,16 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
+// Motion settings. Steps are microsteps (1/16), 9600 per arm turn with gear ratio 3.
+// Step rate = 10 kHz timer / STEP_INTERVAL_TICKS: 5 -> 2000 steps/s = 75 deg/s at the arm.
+// Lower it (min 2) for speed, raise it if the motors stall or skip.
+constexpr uint16_t STEP_INTERVAL_TICKS = 5;
+
+// Positive step = arm angle increases (counter-clockwise, as in the ControlApp).
+// If a motor turns the wrong way, flip its flag.
+constexpr bool MOTOR_LEFT_INVERT = false;
+constexpr bool MOTOR_RIGHT_INVERT = false;
 
 /* USER CODE END PD */
 
@@ -52,8 +63,9 @@ TIM_HandleTypeDef htim3;
 
 /* USER CODE BEGIN PV */
 
-A4988 motorLeft(STEP_1_GPIO_Port, STEP_1_Pin, DIR_1_GPIO_Port, DIR_1_Pin);
-A4988 motorRight(STEP_2_GPIO_Port, STEP_2_Pin, DIR_2_GPIO_Port, DIR_2_Pin);
+// Motor 1 = left arm (phi1, Set_motors Motor_1), motor 2 = right arm (phi3, Motor_2)
+A4988 motorLeft(STEP_1_GPIO_Port, STEP_1_Pin, DIR_1_GPIO_Port, DIR_1_Pin, MOTOR_LEFT_INVERT);
+A4988 motorRight(STEP_2_GPIO_Port, STEP_2_Pin, DIR_2_GPIO_Port, DIR_2_Pin, MOTOR_RIGHT_INVERT);
 
 // Links to the ControlApp that bypass CAN; all of them feed robot_comm
 Uart2 uart2;                  // USART2: PA2 = TX, PA3 = RX, 115200 8N1
@@ -77,6 +89,48 @@ static void MX_NVIC_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+/**
+ * Apply the newest commands from the ControlApp (any link) to the motors.
+ *
+ * There is no homing yet, so the firmware does not know where the arms are after power-up.
+ * The first Set_motors after a reset therefore only *sets* the position counters: the app
+ * sends the pose it shows when you press Connect, and the arms must be in that pose.
+ * Every later Set_motors moves the motors to the new targets.
+ */
+static void applyCommands()
+{
+	static bool synced = false;
+
+	can_protocol::SetMotors target;
+	if (robot_comm::takeSetMotors(target))
+	{
+		// Absolute steps; negative angles arrive as two's complement
+		const int32_t left = static_cast<int32_t>(target.motor1);
+		const int32_t right = static_cast<int32_t>(target.motor2);
+		if (!synced)
+		{
+			motorLeft.setSteps(left);
+			motorRight.setSteps(right);
+			synced = true;
+		}
+		motorLeft.moveTo(left);
+		motorRight.moveTo(right);
+	}
+
+	can_protocol::SetSteps steps;
+	if (robot_comm::takeSetSteps(steps))
+	{
+		motorLeft.setSteps(steps.motor1);   // the CSV defines Set_stepps for motor 1 only
+		synced = true;
+	}
+
+	// Reported in Config_cur_step (14 bits, so negative positions show as 0)
+	const int32_t left = motorLeft.getSteps();
+	const int32_t right = motorRight.getSteps();
+	robot_comm::setCurrentSteps(static_cast<uint16_t>(left < 0 ? 0 : (left > 16383 ? 16383 : left)),
+	                            static_cast<uint16_t>(right < 0 ? 0 : (right > 16383 ? 16383 : right)));
+}
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
@@ -139,6 +193,9 @@ int main(void)
 	can_comm::init(&hcan);
 	uart2.init();
 
+	motorLeft.setStepInterval(STEP_INTERVAL_TICKS);
+	motorRight.setStepInterval(STEP_INTERVAL_TICKS);
+
 	// Enable interrupts
 	HAL_TIM_Base_Start_IT(&htim2);
 
@@ -178,13 +235,13 @@ int main(void)
 		can_comm::process();
 		uartLink.process();
 		rttLink.process();
+		applyCommands();
 
-		// Once a second, without blocking: the links above must be polled often
-		if (HAL_GetTick() - lastBlink >= 1000)
+		// Heartbeat LED, without blocking: the links above must be polled often
+		if (HAL_GetTick() - lastBlink >= 500)
 		{
-			lastBlink += 1000;
+			lastBlink += 500;
 			HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-			motorLeft.sendSteps(100);
 		}
 	}
 	/* USER CODE END 3 */

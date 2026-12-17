@@ -28,7 +28,7 @@ can:
   relative: false      # Set_motors carries absolute target steps (true = relative delta)
 
 serial:                # UART straight to the STM32: USART2, PA2 = TX, PA3 = RX, via a 3.3 V USB-UART adapter
-  port: COM3           # Windows: COMx (Device Manager), Linux: /dev/ttyUSB0
+  port: COM1           # Windows: COMx (Device Manager), Linux: /dev/ttyUSB0
   baudrate: 115200
 
 rtt:                   # over the ST-Link; start the server first: openocd -f openocd.cfg -f rtt_server.cfg

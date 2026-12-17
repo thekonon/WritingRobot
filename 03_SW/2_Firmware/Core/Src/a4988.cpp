@@ -20,7 +20,8 @@ A4988::A4988(GPIO_TypeDef *stepPort, uint16_t stepPin,
 	: m_stepPort(stepPort), m_stepPin(stepPin),
 	  m_dirPort(dirPort), m_dirPin(dirPin),
 	  m_invertDirection(invertDirection),
-	  m_forward(invertDirection), m_stepHigh(false), m_remaining(0), m_position(0)
+	  m_forward(invertDirection), m_stepHigh(false), m_remaining(0), m_position(0),
+	  m_tracking(false), m_target(0), m_interval(2), m_wait(0)
 {
 	/* Only the variables are set here; the pins are configured by MX_GPIO_Init(),
 	 * which runs after global objects are constructed. MX_GPIO_Init() drives DIR low,
@@ -42,7 +43,26 @@ bool A4988::getDirection() const
 void A4988::sendSteps(uint32_t steps)
 {
 	IrqLock lock;
+	m_tracking = false;
 	m_remaining += steps;
+}
+
+void A4988::moveTo(int target)
+{
+	IrqLock lock;
+	m_remaining = 0;   // a target replaces queued steps
+	m_target = target;
+	m_tracking = true;
+}
+
+int A4988::getTarget() const
+{
+	return m_tracking ? m_target : m_position;
+}
+
+void A4988::setStepInterval(uint16_t ticks)
+{
+	m_interval = (ticks < 2) ? 2 : ticks;
 }
 
 int A4988::getSteps() const
@@ -53,6 +73,7 @@ int A4988::getSteps() const
 void A4988::setSteps(int steps)
 {
 	IrqLock lock;
+	m_target = m_target + (steps - m_position);   // keep the target in the same place
 	m_position = steps;
 }
 
@@ -63,13 +84,14 @@ uint32_t A4988::getRemainingSteps() const
 
 bool A4988::isBusy() const
 {
-	return m_remaining != 0 || m_stepHigh;
+	return m_remaining != 0 || m_stepHigh || (m_tracking && m_position != m_target);
 }
 
 void A4988::stop()
 {
 	IrqLock lock;
 	m_remaining = 0;
+	m_tracking = false;
 }
 
 void A4988::tick()
@@ -79,15 +101,40 @@ void A4988::tick()
 		/* Second half of the pulse. */
 		pinLow(m_stepPort, m_stepPin);
 		m_stepHigh = false;
+		return;
 	}
-	else if (m_remaining != 0)
+	if (m_wait != 0)
 	{
-		/* The A4988 steps on the rising edge; count it here. */
-		pinHigh(m_stepPort, m_stepPin);
-		m_stepHigh = true;
-		m_remaining = m_remaining - 1;
-		m_position = m_forward ? m_position + 1 : m_position - 1;
+		m_wait--;   // speed limit: wait out the rest of the step interval
+		return;
 	}
+
+	if (m_remaining != 0)
+	{
+		m_remaining = m_remaining - 1;
+	}
+	else if (m_tracking && m_position != m_target)
+	{
+		const bool forward = m_target > m_position;
+		if (forward != m_forward)
+		{
+			/* Turn around: set DIR now and step on a later tick, so DIR is stable
+			 * well before the STEP edge (A4988 needs 200 ns setup). */
+			m_forward = forward;
+			writeDirPin(forward);
+			return;
+		}
+	}
+	else
+	{
+		return;   // nothing to do
+	}
+
+	/* The A4988 steps on the rising edge; count it here. */
+	pinHigh(m_stepPort, m_stepPin);
+	m_stepHigh = true;
+	m_position = m_forward ? m_position + 1 : m_position - 1;
+	m_wait = static_cast<uint16_t>(m_interval - 2);   // this tick (high) + the next (low) are 2
 }
 
 void A4988::writeDirPin(bool forward)

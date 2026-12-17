@@ -41,22 +41,40 @@ public:
 	/** Direction set by the last setDirection(). */
 	bool getDirection() const;
 
-	/** Queue steps in the current direction. Adds to the steps not sent yet; returns at once. */
+	/** Queue steps in the current direction. Adds to the steps not sent yet; returns at once.
+	 *  Cancels a moveTo(). */
 	void sendSteps(uint32_t steps);
+
+	/**
+	 * Move to an absolute position [steps] and hold it; returns at once. A new call
+	 * replaces the target, also while moving (the motor turns around if needed).
+	 * The direction is chosen per step, so setDirection() is not needed.
+	 */
+	void moveTo(int target);
+
+	/** Target of the last moveTo() (or the position, after setSteps()). */
+	int getTarget() const;
 
 	/** Current position in steps, counted from 0 (or the last setSteps()). */
 	int getSteps() const;
 
-	/** Overwrite the position counter without moving (e.g. CAN Set_stepps, homing). */
+	/** Overwrite the position counter without moving (e.g. CAN Set_stepps, homing).
+	 *  A moveTo() target is moved along, so the motor stays where it is. */
 	void setSteps(int steps);
+
+	/**
+	 * Speed limit: one step every @p ticks timer ticks (minimum 2: STEP high, then low).
+	 * With a 100 us tick: 2 = 5000 steps/s, 5 = 2000 steps/s, 10 = 1000 steps/s.
+	 */
+	void setStepInterval(uint16_t ticks);
 
 	/** Steps queued but not sent yet. */
 	uint32_t getRemainingSteps() const;
 
-	/** True while steps are still being sent. */
+	/** True while steps are still being sent or the moveTo() target is not reached. */
 	bool isBusy() const;
 
-	/** Drop all queued steps. A pulse already started is still completed. */
+	/** Drop all queued steps and the moveTo() target. A pulse already started is still completed. */
 	void stop();
 
 	/** Generate the pulses. Call only from the step timer interrupt. */
@@ -75,6 +93,11 @@ private:
 	volatile bool m_stepHigh;
 	volatile uint32_t m_remaining;
 	volatile int32_t m_position;
+
+	volatile bool m_tracking;      // moveTo() active
+	volatile int32_t m_target;
+	volatile uint16_t m_interval;  // ticks per step, >= 2
+	uint16_t m_wait;               // ticks left before the next step may start
 };
 
 #endif /* A4988_H */

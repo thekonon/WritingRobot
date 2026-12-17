@@ -3,6 +3,16 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – Firmware drives the motors (P-13)
+
+- **Firmware:** `A4988::moveTo()` (absolute target, per-step direction with DIR setup tick) and
+  `setStepInterval()` (speed limit). `applyCommands()` in `main.cpp`: `Set_motors` → both motors,
+  first target after reset syncs the counters, `Set_stepps` → motor 1, positions → `Config_cur_step`.
+  Removed the 1 s test step; the LED now blinks at 1 Hz as a heartbeat. Settings at the top of
+  `main.cpp`: `STEP_INTERVAL_TICKS` (5 = 2000 steps/s), `MOTOR_*_INVERT`.
+- **Verified:** host test of the tracking (turn-around, retarget mid-move, speed limit, DIR never
+  changes on a STEP edge); ARM build 15.7 KB / 32 KB flash. Not yet on hardware.
+
 ## 2026-12-17 – UART and RTT links (P-19)
 
 - **App:** link picker in the Connection card (CAN / UART / RTT (ST-Link)), start value

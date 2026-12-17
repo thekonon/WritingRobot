@@ -10,8 +10,8 @@ The app is a **polished control GUI** for the five-bar robot:
 - **Structure:** MVVM, covered by headless GUI tests.
 
 Over **UART and RTT** the app already sends `Set_motors` steps that the firmware decodes (P-19).
-Over CAN it still sends the interim format (ID 0, degrees, P-05). The firmware doesn't drive the
-motors from received targets yet (rest of P-13).
+Over CAN it still sends the interim format (ID 0, degrees, P-05). The firmware drives both motors
+to the received targets (P-13) at a constant speed; there is no homing or acceleration ramp yet.
 
 | Area | Maturity |
 |------|----------|
@@ -24,7 +24,7 @@ motors from received targets yet (rest of P-13).
 | CAN communication | 🟡 Connect/Disconnect and throttled sending work (virtual bus tested), but the format is interim (P-05) |
 | UART / RTT links | 🟡 CSV `Set_motors` in steps, link picker; tested on loop:// and a local socket, not yet on hardware (P-19) |
 | Protocol definition | 🟡 CSV validated with max-value semantics (Q5); Intel byte order assumed on both sides, not yet in the CSV |
-| Firmware side | 🟡 CAN, UART and RTT receive the CSV protocol (host-tested); targets not yet fed to the stepping (P-13) |
+| Firmware side | 🟡 CAN, UART and RTT receive the CSV protocol; `Set_motors` moves the motors (constant speed, no homing, not yet tried on hardware) |
 | Config | ✅ `config.yaml` → `src/config.py`; UI preferences in QSettings |
 | Packaging / tooling | ✅ UTF-8 runtime/dev requirements, pytest config; 4 runtime deps (pyserial added for UART) |
 
