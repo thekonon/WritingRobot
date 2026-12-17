@@ -206,4 +206,4 @@ Answer inline:
   rows: 8, 16384, 4096, 2) or the *maximum value* (as in `Config_firmware` = 255, and
   `Set_motors` = 2³²−1 after P-07)? I'll make all rows consistent once you decide. The C struct field
   is called `max_value`, which suggests the maximum.
-  - Answer:
+  - Answer: maximum value, I send it as integer and 4294967295 is the maximum decimal value that 32 bit uint can represent
