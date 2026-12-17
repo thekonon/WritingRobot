@@ -82,3 +82,28 @@ def test_motor_units():
     assert units.angle_to_steps(-math.pi / 2) == -2400
     assert units.angle_to_steps(math.radians(0.01)) == 0  # rounds to the nearest step
     assert units.steps_to_angle(4800) == pytest.approx(math.pi)
+
+
+# Bytes pinned in 2_Firmware/test/test_protocol.cpp
+FW_SET_MOTION_1500_50000 = bytes.fromhex("A5 14 00 05 DC 05 50 C3 00 B5")
+FW_CONFIG_MOTION_3000_20000_PENDING = bytes.fromhex("A5 69 00 06 B8 0B 20 4E 00 01 B9")
+
+
+def test_set_motion_matches_firmware():
+    assert sp.encode_frame(sp.ID_SET_MOTION, sp.set_motion_payload(1500, 50000)) == FW_SET_MOTION_1500_50000
+    assert sp.set_motion_payload(0xFFFF, 0xFF_FFFF) == bytes([0xFF] * 5)
+
+
+@pytest.mark.parametrize("limits", [(0, 1000), (1000, 0), (0x10000, 1000), (1000, 0x100_0000)])
+def test_set_motion_refuses_values_that_do_not_fit(limits):
+    with pytest.raises(ValueError, match="out of range"):
+        sp.set_motion_payload(*limits)
+
+
+def test_config_motion_and_req_mcu_motion_bit():
+    (frame,) = sp.FrameDecoder().feed(FW_CONFIG_MOTION_3000_20000_PENDING)
+    assert frame.msg_id == sp.ID_CONFIG_MOTION
+    assert sp.decode_config_motion(frame.payload) == sp.MotionStatus(3000, 20000, pending=True)
+    assert sp.decode_config_motion(bytes(6)).pending is False
+    assert sp.req_mcu_payload(motion=True) == bytes([0x20])
+    assert sp.req_mcu_payload(True, True, True, True, True, True) == bytes([0x3F])

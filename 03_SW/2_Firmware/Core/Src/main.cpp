@@ -129,6 +129,19 @@ static void applyCommands()
 {
 	static bool synced = false;
 
+	// Motion limits from the app (Set_motion): apply now, or once the queue has run empty
+	can_protocol::SetMotion setMotion;
+	if (robot_comm::takeSetMotion(setMotion))
+	{
+		const motion::Limits limits = {static_cast<float>(setMotion.maxVelocity),
+		                               static_cast<float>(setMotion.acceleration),
+		                               planner.limits().maxSpeedJump};
+		if (!planner.requestLimits(limits)) robot_comm::countError();   // 0 is not a limit
+	}
+	planner.update();
+	robot_comm::setMotionStatus(planner.requestedLimits().maxVelocity, planner.requestedLimits().acceleration,
+	                            planner.limitsPending());
+
 	can_protocol::SetMotors received;
 	while (planner.freeSlots() > 0 && robot_comm::peekSetMotors(received))
 	{

@@ -22,9 +22,9 @@ to the received targets (P-13) at a constant speed; there is no homing or accele
 | Motion | ✅ exponential drag smoothing, record/replay with speed and loop, JSON takes |
 | Theming | ✅ dark/light design tokens, remembered between sessions |
 | CAN communication | 🟡 Connect/Disconnect and throttled sending work (virtual bus tested), but the format is interim (P-05) |
-| UART / RTT links | 🟡 CSV `Set_motors` in steps, link picker, flow control on `Status_queue` (P-20); RTT tested on the board, UART not yet |
+| UART / RTT links | 🟡 CSV `Set_motors` in steps, link picker, flow control on `Status_queue` (P-20), speed limits from the GUI (P-21); RTT tested on the board, UART not yet |
 | Protocol definition | 🟡 CSV validated with max-value semantics (Q5); Intel byte order assumed on both sides, not yet in the CSV |
-| Firmware side | 🟡 CAN, UART and RTT receive the CSV protocol; `Set_motors` are queued and run with look-ahead and constant acceleration (P-20): 60 PC tests, and a hardware test on the board (timing to 0.02 %, motors unplugged); no homing; not yet tried with motors |
+| Firmware side | 🟡 CAN, UART and RTT receive the CSV protocol; `Set_motors` are queued and run with look-ahead and constant acceleration (P-20), limits changeable at runtime (P-21): 70 PC tests, and a hardware test on the board (timing to 0.02 %, motors unplugged); no homing; not yet tried with motors |
 | Config | ✅ `03_SW/0_Settings/settings.yaml` → `src/config.py` and (generated) firmware `settings.h`; UI preferences in QSettings |
 | Packaging / tooling | ✅ UTF-8 runtime/dev requirements, pytest config; 4 runtime deps (pyserial added for UART) |
 

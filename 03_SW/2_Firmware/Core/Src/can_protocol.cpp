@@ -21,7 +21,9 @@ constexpr uint8_t bytesFor(uint8_t endBit)
 /* Minimum DLC of each message: highest (start bit + length) in the CSV. */
 constexpr uint8_t DLC_SET_MOTORS      = bytesFor(32 + 32);       // 8
 constexpr uint8_t DLC_SET_STEPS       = bytesFor(0 + 14);        // 2
-constexpr uint8_t DLC_REQ_MCU         = bytesFor(4 + 1);         // 1
+constexpr uint8_t DLC_REQ_MCU         = bytesFor(5 + 1);         // 1
+constexpr uint8_t DLC_SET_MOTION      = bytesFor(16 + 24);       // 5
+constexpr uint8_t DLC_CONFIG_MOTION   = bytesFor(40 + 1);        // 6
 constexpr uint8_t DLC_CONFIG_STEPS    = bytesFor(3 + 3);         // 1
 constexpr uint8_t DLC_CONFIG_CUR_STEP = bytesFor(14 + 14);       // 4
 constexpr uint8_t DLC_CONFIG_LENGTHS  = bytesFor(48 + 12);       // 8
@@ -113,6 +115,17 @@ bool decode(const uint8_t *data, uint8_t dlc, ReqMcu &out)
 	out.lengths    = getSignal(buf, 2, 1) != 0;
 	out.firmware   = getSignal(buf, 3, 1) != 0;
 	out.queue      = getSignal(buf, 4, 1) != 0;
+	out.motion     = getSignal(buf, 5, 1) != 0;
+	return true;
+}
+
+bool decode(const uint8_t *data, uint8_t dlc, SetMotion &out)
+{
+	if (dlc < DLC_SET_MOTION) return false;
+	uint8_t buf[8];
+	copyFrame(data, dlc, buf);
+	out.maxVelocity = static_cast<uint16_t>(getSignal(buf, 0, 16));
+	out.acceleration = static_cast<uint32_t>(getSignal(buf, 16, 24));
 	return true;
 }
 
@@ -160,6 +173,15 @@ uint8_t encode(const StatusQueue &msg, uint8_t data[8])
 	setSignal(data, 16, 16, msg.received);
 	setSignal(data, 32, 1, msg.moving ? 1u : 0u);
 	return DLC_STATUS_QUEUE;
+}
+
+uint8_t encode(const ConfigMotion &msg, uint8_t data[8])
+{
+	memset(data, 0, 8);
+	setSignal(data, 0, 16, msg.maxVelocity);
+	setSignal(data, 16, 24, clampTo(msg.acceleration, ACCELERATION_MAX));
+	setSignal(data, 40, 1, msg.pending ? 1u : 0u);
+	return DLC_CONFIG_MOTION;
 }
 
 } // namespace can_protocol

@@ -81,7 +81,7 @@ def angle(steps):
 
 
 def status():
-    link._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True, queue=True)))
+    link._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True, queue=True, motion=True)))
     time.sleep(0.03)
     return link.poll()
 
@@ -102,15 +102,25 @@ def wait_idle(timeout=15.0):
     raise TimeoutError("robot did not finish")
 
 
-def trapezoid(length):
-    ramp = V * V / (2 * A)
+def trapezoid(length, v=None, a=None):
+    v, a = v or V, a or A
+    ramp = v * v / (2 * a)
     if length >= 2 * ramp:
-        return length / V + V / A
-    return 2 * math.sqrt(length / A)
+        return length / v + v / a
+    return 2 * math.sqrt(length / a)
 
 
-def first_step_delay():
-    return math.sqrt(2 / A)  # rest -> 1 step
+def first_step_delay(a=None):
+    return math.sqrt(2 / (a or A))  # rest -> 1 step
+
+
+def set_limits(v, a):
+    link.set_motion_limits(v, a)
+    for _ in range(50):
+        info = status()
+        if info.motion == (v, a):
+            return info
+    raise TimeoutError(f"no Config_motion {v}, {a}")
 
 
 def movement(label, send, expected=None, tolerance=0.005):
@@ -144,7 +154,8 @@ for _ in range(50):
         break
     info = status()
 print("firmware", info.firmware, "queue", info.queue_free, "/", info.queue_size, "steps", info.steps)
-check("firmware 0.2", info.firmware == (0, 2))
+check("firmware 0.3", info.firmware == (0, 3))
+check("limits from settings.yaml", info.motion == (V, A) and not info.motion_pending, str(info.motion))
 
 # Sync: the first Set_motors only sets the counters (no movement)
 before = diag()
@@ -207,6 +218,41 @@ info, moves, steps, duration = movement("F 300 one-step points", single_steps)
 check("F: not faster than a free move", duration >= trapezoid(300) - first_step_delay(), f"{duration:.3f} s")
 check("F: arrives", info.steps == (305, 3000) and steps == 300, f"{info.steps}, {steps}")
 check("F: the link kept the queue fed (no stop)", moves == 1, f"{moves} movements")
+
+# G: limits changed at runtime (Set_motion)
+info = set_limits(6000, 40000)
+check("G: higher limits apply at once", not info.motion_pending)
+info, moves, steps, _ = movement("G faster 6000", lambda: link.send_motor_angles(angle(5), angle(3000 + 6000)),
+                                 trapezoid(6000, 6000, 40000) - first_step_delay(40000))
+check("G: arrives", info.steps == (5, 9000), str(info.steps))
+
+# G2: a lower max velocity while moving: the robot brakes down to it (no stop, no lost steps)
+def slow_down_midway():
+    link.send_motor_angles(angle(5), angle(3000))
+    time.sleep(0.4)
+    link.set_motion_limits(1500, 40000)
+
+
+info, moves, steps, duration = movement("G2 vmax 6000 -> 1500 midway", slow_down_midway)
+check("G2: arrives", info.steps == (5, 3000) and steps == 6000, f"{info.steps}, {steps}")
+check("G2: one movement", moves == 1, str(moves))
+check("G2: slower than at 6000, faster than at 1500",
+      trapezoid(6000, 6000, 40000) < duration < trapezoid(6000, 1500, 40000), f"{duration:.3f} s")
+
+# G3: a lower acceleration while moving waits until the motors stop
+link.send_motor_angles(angle(5), angle(3000 + 6000))
+time.sleep(0.3)
+link.set_motion_limits(1500, 5000)
+time.sleep(0.1)
+info = status()
+check("G3: lower acceleration pending while moving", info.moving and info.motion_pending, f"{info.motion}")
+info, _ = wait_idle()
+info = status()
+check("G3: applied once stopped", info.motion == (1500, 5000) and not info.motion_pending, str(info.motion))
+info, moves, steps, _ = movement("G3 at 1500/5000", lambda: link.send_motor_angles(angle(5), angle(3000)),
+                                 trapezoid(6000, 1500, 5000) - first_step_delay(5000))
+check("G3: arrives", info.steps == (5, 3000), str(info.steps))
+set_limits(V, A)
 
 d = diag()
 print(f"StepGenerator::next(): max {d['next_max']} cycles = {d['next_max'] / 72:.1f} us")

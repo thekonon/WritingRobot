@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -27,7 +28,7 @@ from .recording import SPEEDS, MotionRecorder, MotionState
 from .smoothing import PenSmoother
 from .theme import Theme
 from .motor_link import RobotInfo
-from .view_model import LinkState, Pose, RobotViewModel
+from .view_model import ACCELERATION_LIMIT, MAX_VELOCITY_LIMIT, LinkState, Pose, RobotViewModel
 from .widgets.angle_dial import AngleDial
 from .widgets.basic import Card, StatusDot, ToggleSwitch
 
@@ -57,6 +58,9 @@ def _robot_info_text(info: RobotInfo) -> str:
         details.append(f"steps L {info.steps[0]} R {info.steps[1]}")
     if details:
         lines.append(" · ".join(details))
+    if info.motion is not None:
+        limits = f"limits {info.motion[0]} steps/s · {info.motion[1]} steps/s²"
+        lines.append(limits + (" · new ones when stopped" if info.motion_pending else ""))
     if info.queue_size is not None:
         queue = f"queue {info.queue_size - (info.queue_free or 0)}/{info.queue_size}"
         if info.pending:
@@ -100,6 +104,7 @@ class Sidebar(QScrollArea):
         layout.addWidget(self._build_connection_card())
         layout.addWidget(self._build_pen_card())
         layout.addWidget(self._build_motor_card())
+        layout.addWidget(self._build_speed_card())
         layout.addWidget(self._build_motion_card())
         layout.addWidget(self._build_drawing_card())
         layout.addStretch(1)
@@ -232,6 +237,36 @@ class Sidebar(QScrollArea):
             lambda: self._on_motor_edited(None, math.radians(self.angle_2_input.value()), self.dial_2)
         )
         card.body.addLayout(grid)
+        return card
+
+    def _build_speed_card(self) -> Card:
+        """The robot's speed limits (per motor, in microsteps), sent to the firmware at runtime."""
+        card = Card("Robot speed")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(4)
+        self.max_velocity_input = _int_spin_box(1, MAX_VELOCITY_LIMIT, 100, " steps/s")
+        self.acceleration_input = _int_spin_box(1, ACCELERATION_LIMIT, 1000, " steps/s²")
+        for column, (name, box) in enumerate(
+            (("Max speed", self.max_velocity_input), ("Acceleration", self.acceleration_input))
+        ):
+            label = QLabel(name)
+            label.setObjectName("Muted")
+            grid.addWidget(label, 0, column)
+            grid.addWidget(box, 1, column)
+            box.editingFinished.connect(self._on_speed_edited)
+        self.max_velocity_input.setToolTip("Top speed of each motor, in microsteps per second")
+        self.acceleration_input.setToolTip(
+            "Acceleration and braking of each motor. A lower value waits until the motors stop."
+        )
+        card.body.addLayout(grid)
+        self.speed_hint = QLabel()
+        self.speed_hint.setObjectName("Muted")
+        self.speed_hint.setStyleSheet("font-size: 8pt;")
+        self.speed_hint.setWordWrap(True)
+        card.body.addWidget(self.speed_hint)
+        self.vm.motionLimitsChanged.connect(self._on_motion_limits)
+        self._on_motion_limits(*self.vm.motion_limits)
         return card
 
     def _build_drawing_card(self) -> Card:
@@ -459,6 +494,30 @@ class Sidebar(QScrollArea):
         if not self.vm.set_motor_angles(angle_1, angle_2):
             dial.flash_error()
             self._on_pose_changed(self.vm.pose)  # snap inputs back to the real pose
+
+    def _on_speed_edited(self) -> None:
+        self.vm.set_motion_limits(self.max_velocity_input.value(), self.acceleration_input.value())
+
+    def _on_motion_limits(self, max_velocity: int, acceleration: int) -> None:
+        for box, value in ((self.max_velocity_input, max_velocity), (self.acceleration_input, acceleration)):
+            box.blockSignals(True)
+            box.setValue(value)
+            box.blockSignals(False)
+        degrees = 360.0 / self.vm.steps_per_arm_turn
+        self.speed_hint.setText(
+            f"Arm: {max_velocity * degrees:.0f} °/s, {acceleration * degrees:.0f} °/s² · "
+            f"full speed after {max_velocity / acceleration * 1000:.0f} ms"
+        )
+
+
+def _int_spin_box(minimum: int, maximum: int, step: int, suffix: str) -> QSpinBox:
+    box = QSpinBox()
+    box.setRange(minimum, maximum)
+    box.setSingleStep(step)
+    box.setSuffix(suffix)
+    box.setKeyboardTracking(False)  # act on Enter / focus out, not on every key
+    box.setAlignment(Qt.AlignmentFlag.AlignRight)
+    return box
 
 
 def _spin_box(minimum: float, maximum: float, suffix: str, wrapping: bool = False) -> QDoubleSpinBox:

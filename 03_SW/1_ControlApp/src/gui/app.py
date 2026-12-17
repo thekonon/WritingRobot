@@ -34,10 +34,12 @@ def create_main_window(
     """Build the full GUI. Tests pass their own settings file and a fake link."""
     robot = Robot(config.robot)
     if link is not None:
-        view_model = RobotViewModel(robot, link)
+        view_model = RobotViewModel(robot, link, motion=config.motion, motor=config.motor)
     else:
         links = create_links(config)
-        view_model = RobotViewModel(robot, links[LINK_NAMES[config.connection.link]], links=links)
+        view_model = RobotViewModel(
+            robot, links[LINK_NAMES[config.connection.link]], links=links, motion=config.motion, motor=config.motor
+        )
     smoother = PenSmoother(view_model)
     recorder = MotionRecorder(view_model)
     window = MainWindow(

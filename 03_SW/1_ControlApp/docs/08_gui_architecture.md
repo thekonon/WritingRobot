@@ -10,7 +10,7 @@ src/gui/
 ├── view_model.py       RobotViewModel + Pose + LinkState (state & logic, no widgets)
 ├── motor_link.py       MotorLink interface + CanMotorLink (hardware boundary)
 ├── main_window.py      Layout, status bar, shortcuts, theme switching
-├── sidebar.py          Cards: connection, pen position, motors, motion, drawing options
+├── sidebar.py          Cards: connection, pen position, motors, robot speed, motion, drawing options
 ├── smoothing.py        PenSmoother: exponential drag smoothing
 ├── recording.py        MotionRecorder: record / replay / save / load
 ├── theme.py            Design tokens (colours) + stylesheet generator

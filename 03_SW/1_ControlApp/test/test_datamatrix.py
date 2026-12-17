@@ -9,7 +9,7 @@ HEADER = (
 
 def test_repository_csv_is_valid():
     matrix = KMatrix()
-    assert len(matrix.signals) == 23
+    assert len(matrix.signals) == 29
 
 
 def test_export_is_up_to_date(tmp_path):
@@ -31,7 +31,7 @@ def test_main_writes_data_c(tmp_path, capsys):
     output = tmp_path / "data.c"
     main(output)
     assert output.read_text() == DEFAULT_OUTPUT.read_text()
-    assert "Wrote 23 signals" in capsys.readouterr().out
+    assert "Wrote 29 signals" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

@@ -541,9 +541,34 @@ def test_robot_info_line(window):
     idle = RobotInfo(5, 4, None, None, None, 0.1, queue_free=32, queue_size=32, moving=False)
     assert _robot_info_text(idle).endswith("\nqueue 0/32")
 
+    limited = RobotInfo(5, 4, None, None, None, 0.1, motion=(3000, 20000))
+    assert _robot_info_text(limited).endswith("\nlimits 3000 steps/s · 20000 steps/s²")
+    waiting = RobotInfo(5, 4, None, None, None, 0.1, motion=(3000, 5000), motion_pending=True)
+    assert _robot_info_text(waiting).endswith("5000 steps/s² · new ones when stopped")
+
     window.vm.robotInfoChanged.emit(RobotInfo(9, 4, seconds_since_reply=5.0))
     assert label.objectName() == "ErrorText"
     assert _robot_info_text(RobotInfo(9, 4, seconds_since_reply=5.0)) == "Robot silent for 5 s (sent 9 · received 4)"
 
     window.vm.robotInfoChanged.emit(None)
     assert label.isHidden()
+
+
+def test_speed_card_sets_the_robot_limits(window):
+    sidebar = window.sidebar
+    assert (sidebar.max_velocity_input.value(), sidebar.acceleration_input.value()) == window.vm.motion_limits
+    assert sidebar.speed_hint.text() == "Arm: 90 °/s, 600 °/s² · full speed after 150 ms"
+    sidebar.max_velocity_input.setValue(6000)
+    sidebar.max_velocity_input.editingFinished.emit()
+    assert window.vm.motion_limits == (6000, 20000)
+    assert sidebar.speed_hint.text().startswith("Arm: 180 °/s")
+    window.vm.set_motion_limits(1200, 12000)  # from elsewhere: the inputs follow
+    assert (sidebar.max_velocity_input.value(), sidebar.acceleration_input.value()) == (1200, 12000)
+
+
+def test_toggle_switch_paints_off_and_on(window):
+    """The switches sit below the fold of the sidebar, so draw one on its own."""
+    switch = window.sidebar.ink_switch
+    for checked in (False, True):
+        switch._on_animate(float(checked))
+        assert not switch.grab().isNull()

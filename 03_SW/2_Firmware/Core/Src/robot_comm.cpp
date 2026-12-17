@@ -20,8 +20,12 @@ volatile uint8_t s_setMotorsHead = 0;   // next to take
 volatile uint8_t s_setMotorsCount = 0;
 volatile uint16_t s_setMotorsReceived = 0;   // all of them, also dropped ones (Status_queue)
 
-/* Set_stepps: newest wins. */
+/* Set_stepps, Set_motion: newest wins. */
 SetSteps s_setSteps = {0};
+SetMotion s_setMotion = {0, 0};
+volatile bool s_hasSetMotion = false;
+ConfigMotion s_motion = {static_cast<uint16_t>(settings::MOTION_MAX_VELOCITY),
+                         static_cast<uint32_t>(settings::MOTION_ACCELERATION), false};
 volatile bool s_hasSetSteps = false;
 
 /* State reported to the app. Defaults from 0_Settings/settings.yaml. */
@@ -82,6 +86,20 @@ uint8_t handleMessage(uint16_t id, const uint8_t *data, uint8_t dlc)
 		break;
 	}
 
+	case ID_SET_MOTION:
+	{
+		SetMotion msg;
+		ok = decode(data, dlc, msg);
+		if (ok)
+		{
+			IrqLock lock;
+			s_setMotion = msg;
+			s_hasSetMotion = true;
+			replies = REPLY_MOTION;
+		}
+		break;
+	}
+
 	case ID_REQ_MCU:
 	{
 		ReqMcu req;
@@ -92,7 +110,8 @@ uint8_t handleMessage(uint16_t id, const uint8_t *data, uint8_t dlc)
 			                               (req.curSteps   ? REPLY_CUR_STEP : 0) |
 			                               (req.lengths    ? REPLY_LENGTHS : 0) |
 			                               (req.firmware   ? REPLY_FIRMWARE : 0) |
-			                               (req.queue      ? REPLY_QUEUE : 0));
+			                               (req.queue      ? REPLY_QUEUE : 0) |
+			                               (req.motion     ? REPLY_MOTION : 0));
 		}
 		break;
 	}
@@ -145,6 +164,12 @@ bool nextReply(uint8_t &pending, uint16_t &id, uint8_t data[8], uint8_t &dlc)
 		status.moving = s_moving;
 		dlc = encode(status, data);
 	}
+	else if (pending & REPLY_MOTION)
+	{
+		pending &= static_cast<uint8_t>(~REPLY_MOTION);
+		id = ID_CONFIG_MOTION;
+		dlc = encode(s_motion, data);
+	}
 	else
 	{
 		pending = 0;   // drop unknown bits
@@ -172,6 +197,23 @@ void popSetMotors()
 uint8_t waitingSetMotors()
 {
 	return s_setMotorsCount;
+}
+
+bool takeSetMotion(SetMotion &out)
+{
+	IrqLock lock;
+	if (!s_hasSetMotion) return false;
+	out = s_setMotion;
+	s_hasSetMotion = false;
+	return true;
+}
+
+void setMotionStatus(float maxVelocity, float acceleration, bool pending)
+{
+	IrqLock lock;
+	s_motion.maxVelocity = maxVelocity >= 65535.0f ? 65535u : static_cast<uint16_t>(maxVelocity + 0.5f);
+	s_motion.acceleration = acceleration >= 16777215.0f ? 16777215u : static_cast<uint32_t>(acceleration + 0.5f);
+	s_motion.pending = pending;
 }
 
 void setQueueStatus(uint8_t plannerFree, uint8_t queueSize, bool moving)

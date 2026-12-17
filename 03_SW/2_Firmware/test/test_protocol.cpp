@@ -217,7 +217,7 @@ void test_link_answers_req_mcu_in_flag_order()
 	TEST_ASSERT_EQUAL_UINT32(2, ids.size());
 	TEST_ASSERT_EQUAL_UINT16(ID_CONFIG_CUR_STEP, ids[0]);
 	TEST_ASSERT_EQUAL_UINT16(ID_CONFIG_FIRMWARE, ids[1]);
-	const std::vector<uint8_t> firmware = {0xA5, 0x67, 0x00, 0x02, 0x00, 0x02, 0x5D};   // app: 0.2
+	const std::vector<uint8_t> firmware = {0xA5, 0x67, 0x00, 0x02, 0x00, 0x03, 0x5A};   // app: 0.3
 	TEST_ASSERT_TRUE(std::vector<uint8_t>(stream.tx.end() - 7, stream.tx.end()) == firmware);
 }
 
@@ -253,6 +253,50 @@ void test_link_counts_bad_frames_and_short_messages()
 	TEST_ASSERT_TRUE(stream.tx.empty());
 }
 
+void test_set_motion_is_taken_and_answered_with_config_motion()
+{
+	FakeStream stream;
+	StreamComm link(stream);
+	robot_comm::setMotionStatus(3000.0f, 20000.0f, true);
+	// app bytes: Set_motion 1500 steps/s, 50000 steps/s^2
+	stream.receive({0xA5, 0x14, 0x00, 0x05, 0xDC, 0x05, 0x50, 0xC3, 0x00, 0xB5});
+	link.process();
+
+	SetMotion motion;
+	TEST_ASSERT_TRUE(robot_comm::takeSetMotion(motion));
+	TEST_ASSERT_EQUAL_UINT16(1500, motion.maxVelocity);
+	TEST_ASSERT_EQUAL_UINT32(50000, motion.acceleration);
+	TEST_ASSERT_FALSE(robot_comm::takeSetMotion(motion));
+	// Config_motion 3000, 20000, pending (app bytes)
+	const std::vector<uint8_t> reply = {0xA5, 0x69, 0x00, 0x06, 0xB8, 0x0B, 0x20, 0x4E, 0x00, 0x01, 0xB9};
+	TEST_ASSERT_TRUE(stream.tx == reply);
+}
+
+void test_motion_messages_decode_and_clamp()
+{
+	const uint8_t flags = 1u << 5;
+	ReqMcu req;
+	TEST_ASSERT_TRUE(decode(&flags, 1, req));
+	TEST_ASSERT_TRUE(req.motion);
+	TEST_ASSERT_FALSE(req.queue);
+
+	const uint8_t shortFrame[4] = {1, 2, 3, 4};
+	SetMotion motion;
+	TEST_ASSERT_FALSE(decode(shortFrame, 4, motion));   // needs 5 bytes
+
+	uint8_t data[8];
+	TEST_ASSERT_EQUAL_UINT8(6, encode(ConfigMotion{16000, 0x2000000u, false}, data));
+	TEST_ASSERT_EQUAL_UINT64(16000, getSignal(data, 0, 16));
+	TEST_ASSERT_EQUAL_UINT64(ACCELERATION_MAX, getSignal(data, 16, 24));   // clamped to 24 bits
+	TEST_ASSERT_EQUAL_UINT64(0, getSignal(data, 40, 1));
+	robot_comm::setMotionStatus(1e6f, 1e9f, false);   // reported values are clamped, not wrapped
+	uint8_t pending = robot_comm::REPLY_MOTION, dlc = 0;
+	uint16_t id = 0;
+	TEST_ASSERT_TRUE(robot_comm::nextReply(pending, id, data, dlc));
+	TEST_ASSERT_EQUAL_UINT64(65535, getSignal(data, 0, 16));
+	TEST_ASSERT_EQUAL_UINT64(ACCELERATION_MAX, getSignal(data, 16, 24));
+}
+
 void test_set_steps_is_taken_once()
 {
 	FakeStream stream;
@@ -281,6 +325,8 @@ int main()
 	RUN_TEST(test_link_answers_req_mcu_in_flag_order);
 	RUN_TEST(test_link_holds_replies_while_the_transmit_buffer_is_full);
 	RUN_TEST(test_link_counts_bad_frames_and_short_messages);
+	RUN_TEST(test_set_motion_is_taken_and_answered_with_config_motion);
+	RUN_TEST(test_motion_messages_decode_and_clamp);
 	RUN_TEST(test_set_steps_is_taken_once);
 	return UNITY_END();
 }

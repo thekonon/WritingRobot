@@ -38,6 +38,8 @@ class RobotInfo:
     queue_size: int | None = None  # Status_queue: capacity of that queue
     moving: bool | None = None  # Status_queue: the motors are running
     pending: int = 0  # points waiting in the app for room in the robot's queue
+    motion: tuple[int, int] | None = None  # Config_motion: max velocity [steps/s], acceleration [steps/s²]
+    motion_pending: bool = False  # Config_motion: new limits wait until the motors stop
 
 
 class MotorLink(Protocol):
@@ -63,6 +65,10 @@ class MotorLink(Protocol):
 
     def keep_alive(self) -> None:
         """Called every KEEP_ALIVE_MS while connected, so the robot can tell the link is up."""
+        ...
+
+    def set_motion_limits(self, max_velocity: int, acceleration: int) -> None:
+        """Set the robot's max velocity [steps/s] and acceleration [steps/s²] (per motor)."""
         ...
 
     def poll(self) -> RobotInfo | None:
@@ -116,6 +122,9 @@ class CanMotorLink:
     def keep_alive(self) -> None:
         """Nothing to do: the firmware's link LED only watches UART and RTT."""
 
+    def set_motion_limits(self, max_velocity: int, acceleration: int) -> None:
+        """Not in the interim CAN format: the robot keeps its limits (P-05)."""
+
     def poll(self) -> RobotInfo | None:
         return None  # receiving over CAN comes with P-05
 
@@ -162,6 +171,7 @@ class StreamMotorLink:
         self._status_asked: float | None = None  # when we last asked for Status_queue
         self._last_queued: tuple[int, int] | None = None
         self._overflow_logged = False
+        self._motion: sp.MotionStatus | None = None
         self._outbox.clear()
 
     @property
@@ -208,9 +218,15 @@ class StreamMotorLink:
         return max(0, self._queue.free_slots - in_flight)
 
     def keep_alive(self) -> None:
-        """Ask for the step counters and the queue: the firmware's LED shows the link, the replies prove it works."""
+        """Ask for steps, queue and limits: the firmware's LED shows the link, the replies prove it works."""
         if self._transport is not None:
-            self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True, queue=True)))
+            self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True, queue=True, motion=True)))
+
+    def set_motion_limits(self, max_velocity: int, acceleration: int) -> None:
+        """Sent at once, outside the point queue; the robot answers with Config_motion."""
+        if self._transport is None:
+            raise ConnectionError("not connected")
+        self._write(sp.encode_frame(sp.ID_SET_MOTION, sp.set_motion_payload(max_velocity, acceleration)))
 
     def poll(self) -> RobotInfo | None:
         if self._transport is not None:
@@ -225,6 +241,8 @@ class StreamMotorLink:
             queue_size=None if queue is None else queue.queue_size,
             moving=None if queue is None else queue.moving,
             pending=len(self._outbox),
+            motion=None if self._motion is None else (self._motion.max_velocity, self._motion.acceleration),
+            motion_pending=self._motion is not None and self._motion.pending,
         )
 
     # --------------------------------------------------------------- internals
@@ -235,7 +253,7 @@ class StreamMotorLink:
         self._reset_info()
         # Ask for everything once: the firmware version proves the robot answers, the queue
         # status lets the first Set_motors go
-        self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True, queue=True)))
+        self._write(sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True, True, True)))
         self._status_asked = time.monotonic()
 
     def _send_queued(self) -> None:
@@ -281,6 +299,8 @@ class StreamMotorLink:
                 self._motors_sent = status.received
             self._queue = status
             self._status_asked = None  # answered: the next wait may ask again at once
+        elif frame.msg_id == sp.ID_CONFIG_MOTION:
+            self._motion = sp.decode_config_motion(data)
 
 
 class _SerialTransport:

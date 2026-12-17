@@ -22,18 +22,22 @@ namespace can_protocol
 /* Message IDs (standard 11-bit, decimal as in the CSV) ----------------------*/
 constexpr uint16_t ID_SET_MOTORS       = 10;   ///< App -> MCU
 constexpr uint16_t ID_SET_STEPS        = 15;   ///< App -> MCU ("Set_stepps" in the CSV)
+constexpr uint16_t ID_SET_MOTION       = 20;   ///< App -> MCU
 constexpr uint16_t ID_REQ_MCU          = 50;   ///< App -> MCU
 constexpr uint16_t ID_CONFIG_STEPS     = 100;  ///< MCU -> App
 constexpr uint16_t ID_CONFIG_CUR_STEP  = 101;  ///< MCU -> App
 constexpr uint16_t ID_CONFIG_LENGTHS   = 102;  ///< MCU -> App
 constexpr uint16_t ID_CONFIG_FIRMWARE  = 103;  ///< MCU -> App
 constexpr uint16_t ID_STATUS_QUEUE     = 104;  ///< MCU -> App
+constexpr uint16_t ID_CONFIG_MOTION    = 105;  ///< MCU -> App
 
 /* Signal limits ("Value Range" column = maximum value) ----------------------*/
 constexpr uint8_t  MICROSTEPPING_MAX = 4;       ///< log2 of the divisor, 4 = 1/16
 constexpr uint16_t CUR_STEP_MAX      = 16383;   ///< 14 bits
 constexpr uint16_t LENGTH_MAX        = 4095;    ///< 12 bits [mm]
 constexpr uint8_t  NUM_LENGTHS       = 5;       ///< l1..l5
+constexpr uint16_t MAX_VELOCITY_MAX  = 65535;   ///< 16 bits [steps/s]
+constexpr uint32_t ACCELERATION_MAX  = 16777215;   ///< 24 bits [steps/s^2]
 
 /* Messages App -> MCU -------------------------------------------------------*/
 
@@ -50,6 +54,13 @@ struct SetSteps
 	uint16_t motor1;   ///< Motor_1, 14 bits @ 0
 };
 
+/** Set_motion (ID 20): motion limits of both motors, changeable at runtime. */
+struct SetMotion
+{
+	uint16_t maxVelocity;    ///< Max_velocity, 16 bits @ 0 [steps/s]
+	uint32_t acceleration;   ///< Acceleration, 24 bits @ 16 [steps/s^2]
+};
+
 /** Req_mcu (ID 50): ask the MCU to broadcast Config_* messages. */
 struct ReqMcu
 {
@@ -58,6 +69,7 @@ struct ReqMcu
 	bool lengths;      ///< bit 2 -> Config_lengths
 	bool firmware;     ///< bit 3 -> Config_firmware
 	bool queue;        ///< bit 4 -> Status_queue
+	bool motion;       ///< bit 5 -> Config_motion
 };
 
 /* Messages MCU -> App -------------------------------------------------------*/
@@ -99,6 +111,14 @@ struct StatusQueue
 	bool moving;          ///< 1 bit @ 32: the motors are running
 };
 
+/** Config_motion (ID 105): the motion limits in effect. */
+struct ConfigMotion
+{
+	uint16_t maxVelocity;    ///< 16 bits @ 0 [steps/s]
+	uint32_t acceleration;   ///< 24 bits @ 16 [steps/s^2]
+	bool pending;            ///< 1 bit @ 40: a Set_motion waits for the motors to stop
+};
+
 /* Generic signal access (Intel byte order) ----------------------------------*/
 
 /** Read @p length bits starting at bit @p startBit of an 8-byte payload. */
@@ -111,6 +131,7 @@ void setSignal(uint8_t data[8], uint8_t startBit, uint8_t length, uint64_t value
 bool decode(const uint8_t *data, uint8_t dlc, SetMotors &out);
 bool decode(const uint8_t *data, uint8_t dlc, SetSteps &out);
 bool decode(const uint8_t *data, uint8_t dlc, ReqMcu &out);
+bool decode(const uint8_t *data, uint8_t dlc, SetMotion &out);
 
 /* Encoders: fill data[8] (zeroed first), clamp values to the CSV maximum,
  * and return the DLC (number of bytes to send). ----------------------------*/
@@ -119,6 +140,7 @@ uint8_t encode(const ConfigCurStep &msg, uint8_t data[8]);
 uint8_t encode(const ConfigLengths &msg, uint8_t data[8]);
 uint8_t encode(const ConfigFirmware &msg, uint8_t data[8]);
 uint8_t encode(const StatusQueue &msg, uint8_t data[8]);
+uint8_t encode(const ConfigMotion &msg, uint8_t data[8]);
 
 } // namespace can_protocol
 

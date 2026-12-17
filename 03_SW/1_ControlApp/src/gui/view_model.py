@@ -19,6 +19,8 @@ from enum import Enum
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from ..communication.motor_units import MotorUnits
+from ..config import MotionConfig, MotorConfig
 from ..logger import get_logger
 from ..mechanics.robot import Point, Robot
 from .motor_link import MotorLink
@@ -29,6 +31,8 @@ PUMP_MS: int = 20  # while points wait for room in the robot's motion queue: rea
 TRAIL_MIN_STEP_MM: float = 0.25  # don't store ink points closer than this
 TRAIL_MAX_POINTS: int = 50_000
 CLAMP_ITERATIONS: int = 24  # bisection steps → < 1e-5 of the segment length
+MAX_VELOCITY_LIMIT: int = 16000  # [steps/s] the firmware's cap (its step maths uses (4v)² in 32 bits)
+ACCELERATION_LIMIT: int = 0xFF_FFFF  # [steps/s²] 24 bits in Set_motion
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,7 @@ class RobotViewModel(QObject):
     linkStateChanged = Signal(object, str)  # LinkState, message
     linkChanged = Signal(str)  # name of the newly selected link
     robotInfoChanged = Signal(object)  # RobotInfo | None: what the robot answered (None = nothing to show)
+    motionLimitsChanged = Signal(int, int)  # max velocity [steps/s], acceleration [steps/s²]
 
     def __init__(
         self,
@@ -62,9 +67,16 @@ class RobotViewModel(QObject):
         link: MotorLink,
         parent: QObject | None = None,
         links: Mapping[str, MotorLink] | None = None,
+        motion: MotionConfig | None = None,
+        motor: MotorConfig | None = None,
     ) -> None:
-        """``links``: all links the user can pick from, by name; ``link`` must be one of them."""
+        """``links``: all links the user can pick from, by name; ``link`` must be one of them.
+        ``motion``: the start values of the robot's speed limits (settings.yaml → motion);
+        ``motor``: gives the steps per arm turn, to show the limits in °/s."""
         super().__init__(parent)
+        motion = motion or MotionConfig()
+        self._motion_limits: tuple[int, int] = (round(motion.max_velocity), round(motion.acceleration))
+        self.steps_per_arm_turn: float = MotorUnits(motor or MotorConfig()).steps_per_arm_rev
         self.logger: logging.Logger = get_logger()
         self.robot = robot
         self.link = link
@@ -111,6 +123,11 @@ class RobotViewModel(QObject):
     @property
     def ink(self) -> bool:
         return self._ink
+
+    @property
+    def motion_limits(self) -> tuple[int, int]:
+        """Max velocity [steps/s] and acceleration [steps/s²] of each motor, as set in the GUI."""
+        return self._motion_limits
 
     @property
     def link_state(self) -> LinkState:
@@ -182,6 +199,25 @@ class RobotViewModel(QObject):
         if enabled:
             self._append_trail(self._pose.end_point)  # ...that begins at the pen
 
+    def set_motion_limits(self, max_velocity: int, acceleration: int) -> None:
+        """Change the robot's speed limits; sent at once while connected, and on every Connect.
+
+        The firmware applies higher limits at once, also while moving. A lower acceleration waits
+        until the motors have stopped (Config_motion reports it as pending).
+        """
+        max_velocity, acceleration = int(max_velocity), int(acceleration)
+        if not 0 < max_velocity <= MAX_VELOCITY_LIMIT:
+            raise ValueError(f"max velocity must be 1..{MAX_VELOCITY_LIMIT} steps/s, got {max_velocity}")
+        if not 0 < acceleration <= ACCELERATION_LIMIT:
+            raise ValueError(f"acceleration must be 1..{ACCELERATION_LIMIT} steps/s², got {acceleration}")
+        if (max_velocity, acceleration) == self._motion_limits:
+            return
+        self._motion_limits = (max_velocity, acceleration)
+        self.logger.info("Motion limits: %d steps/s, %d steps/s²", max_velocity, acceleration)
+        self.motionLimitsChanged.emit(max_velocity, acceleration)
+        if self._link_state is LinkState.CONNECTED:
+            self._send_motion_limits()
+
     def clear_trail(self) -> None:
         self._trail.clear()
         self.trailCleared.emit()
@@ -195,6 +231,7 @@ class RobotViewModel(QObject):
             return
         self.logger.info("Connected: %s", self.link.description)
         self._set_link_state(LinkState.CONNECTED, self.link.description)
+        self._send_motion_limits()  # the GUI's limits, also after a robot reset
         self._queue_send()  # bring the robot to the pose on screen
 
     def disconnect_link(self) -> None:
@@ -292,6 +329,13 @@ class RobotViewModel(QObject):
         self.robotInfoChanged.emit(info)
         if not self.link.pending_points:
             self._pump_timer.stop()
+
+    def _send_motion_limits(self) -> None:
+        try:
+            self.link.set_motion_limits(*self._motion_limits)
+        except Exception as ex:
+            self.logger.error("Sending failed: %s", ex)
+            self._set_link_state(LinkState.ERROR, f"Sending failed: {ex}")
 
     def _send_keep_alive(self) -> None:
         try:

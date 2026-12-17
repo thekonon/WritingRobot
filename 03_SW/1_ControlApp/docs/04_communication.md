@@ -8,7 +8,7 @@
 | Links | Picked in the **Connection** card: **CAN**, **UART** or **RTT (ST-Link)**; start value `settings.yaml → connection.link`. The pose is sampled at most every 20 ms; over UART/RTT every sample is a point of the path and waits in order until the robot has room ([flow control](#flow-control-status_queue)). |
 | App → CAN | `CanMotorLink` → `src/communication/can_handler.py`. Still the **interim** format: ID 0 and degrees (P-05). |
 | App → UART / RTT | `SerialMotorLink` / `RttMotorLink` (`src/gui/motor_link.py`): the CSV `Set_motors` (ID 10) with **absolute steps** (`MotorUnits`), wrapped in a [stream frame](#uart-and-rtt-links-bypassing-can) (P-19). |
-| Firmware | `robot_comm` handles the CSV messages for all links: `can_comm` (CAN RX/TX), `StreamComm` over `Uart2` and `Rtt`. Receives `Set_motors`, `Set_stepps`, `Req_mcu` and answers with `Config_*` and `Status_queue`. `Set_motors` go into a look-ahead motion queue (P-20, see [Firmware motion](#firmware-motion)). Ignores the interim ID 0. |
+| Firmware | `robot_comm` handles the CSV messages for all links: `can_comm` (CAN RX/TX), `StreamComm` over `Uart2` and `Rtt`. Receives `Set_motors`, `Set_stepps`, `Set_motion`, `Req_mcu` and answers with `Config_*` and `Status_queue`. `Set_motors` go into a look-ahead motion queue (P-20, see [Firmware motion](#firmware-motion)). Ignores the interim ID 0. |
 
 So over **UART or RTT** the app and the firmware already speak the same protocol; over CAN the app
 still sends the interim format. Next: P-05 (CAN on the CSV protocol, RX of `Config_*` replies).
@@ -67,6 +67,18 @@ interrupt with a **variable period** → `A4988` STEP/DIR pins.
   | `acceleration` | 20000 steps/s² | also for braking; 0 → full speed in 0.15 s (225 steps) |
   | `max_speed_jump` | 200 steps/s | speed change a motor may take at once at a corner |
 
+- **Changing the limits at runtime (P-21):** the GUI's *Robot speed* card sends `Set_motion`
+  (max velocity, acceleration; `max_speed_jump` stays from `settings.yaml`), and again on every
+  Connect, so a reset robot gets the GUI's values. `settings.yaml → motion` gives the start values.
+  The firmware answers with `Config_motion`:
+  - **higher limits, or a lower max velocity:** applied at once, also while moving. The queued
+    moves are replanned (speeds only go up, so no lock against the interrupt is needed); with a
+    lower max velocity the motors brake down to it with the current acceleration.
+  - **a lower acceleration while moving:** *pending*. The moves already planned might no longer
+    brake in time, so the firmware takes no new `Set_motors` (`Status_queue` reports 0 free) until
+    the queue has run out, then applies it. The robot line shows *new ones when stopped*.
+  - out of range (0, or max velocity over 16 000): ignored and counted as an error.
+
 - **Look-ahead:** for every queued block the planner keeps the speed it may *end* with: no faster
   than the corner to the next block allows (each motor's speed may jump by at most
   `max_speed_jump`: straight on = full speed, a reversal = 100 steps/s, a right angle = 200 steps/s),
@@ -97,10 +109,10 @@ interrupt with a **variable period** → `A4988` STEP/DIR pins.
 - **No homing:** the first `Set_motors` after an MCU reset only *sets* the step counters. Put the
   arms in the pose the app shows, then press Connect (the app sends that pose at once).
 - A motor turning the wrong way: flip `motor.invert` in `settings.yaml`, regenerate, reflash.
-- **Tests** (PC, Unity, `03_SW/2_Firmware/test`, 60 tests): `planner_tests` (trapezoid and
+- **Tests** (PC, Unity, `03_SW/2_Firmware/test`, 70 tests): `planner_tests` (trapezoid and
   triangle timing against the formulas, constant acceleration, full speed through far points,
   braking in time for close ones, corners, follower motor, random path within the limits, integer
-  limits and overflow), `comm_tests` (queue and `Status_queue`), `protocol_tests` (CAN payloads,
+  limits and overflow, runtime limits), `comm_tests` (queue, `Status_queue`, `Set_motion`), `protocol_tests` (CAN payloads,
   stream frames, a whole UART/RTT link, bytes pinned to the app's), `motion_tests` (shortest way
   across 0, `A4988`).
 
@@ -121,7 +133,10 @@ interrupt with a **variable period** → `A4988` STEP/DIR pins.
   | across 0: 0 → −5 → +5 | 5 and 10 steps, reported 11995 and 5 |
   | circle of 400 points | one movement, 3.16 s, back at the start |
   | 300 one-step points | one movement (the queue never ran dry) |
-  | interrupt | `next()` ≤ 8.4 µs, interrupt ≤ 12.9 µs, no late periods |
+  | limits 6000 steps/s, 40000 steps/s² (`Set_motion`) | 6000 steps in 1.1451 s (formula 1.1429 s) |
+  | max velocity 6000 → 1500 while moving | brakes down, one movement, no lost steps, 2.95 s |
+  | acceleration 40000 → 5000 while moving | pending until the stop, then applied: 4.2822 s (formula 4.2800 s) |
+  | interrupt | `next()` ≤ 8.6 µs, interrupt ≤ 12.9 µs, no late periods |
 - **`stepDiag`** (global in `main.cpp`, read with `mdw <address> 8` in OpenOCD's telnet): longest and
   last interrupt, steps, late periods (a planned delay already over: the timer is then restarted at
   once instead of running up to 65 ms), first/last step cycle of the movement, movements from rest,
@@ -147,9 +162,9 @@ The interim CAN link has no flow control yet (P-05).
 ### Debugging a link
 
 - **Connection card, robot line:** on Connect the app asks for everything (`Req_mcu` all flags),
-  then for the step counters and the queue with every keep-alive, and shows the answers: *Robot answers · sent N ·
-  received M* plus firmware version, microstepping and step counters, and the motion queue: *queue
-  12/32 · 7 waiting in the app · moving*. Red *No answer from the robot
+  then for the step counters, the queue and the motion limits with every keep-alive, and shows the answers: *Robot answers · sent N ·
+  received M* plus firmware version, microstepping and step counters, the limits in use: *limits
+  3000 steps/s · 20000 steps/s²*, and the motion queue: *queue 12/32 · 7 waiting in the app · moving*. Red *No answer from the robot
   yet* means frames go out but nothing comes back; red *Robot silent for N s* means it stopped.
 - **RTT polling:** `rtt_server.cfg` sets `rtt polling_interval 5` (OpenOCD's default 100 ms made the
   queue run dry with short points).
@@ -180,12 +195,14 @@ IDs below are **decimal**, as in the CSV.
 |---------|----|-----|----------------------------|---------|
 | `Set_motors` | **10** (0x0A) | App → MCU | Motor_1 32@0, Motor_2 32@32 | Target step of each motor, **absolute** by default (`can.relative: false`) |
 | `Set_stepps` | **15** (0x0F) | App → MCU | Motor_1 14@0 | Set the current step without moving |
-| `Req_mcu` | **50** (0x32) | App → MCU | Microsteps 1@0, Cur_steps 1@1, Lengths 1@2, Firmware 1@3, Queue 1@4 | Ask the MCU to broadcast config / queue status |
+| `Set_motion` | **20** (0x14) | App → MCU | Max_velocity 16@0 [steps/s], Acceleration 24@16 [steps/s²] | Motion limits of each motor at runtime (P-21); answered with `Config_motion` |
+| `Req_mcu` | **50** (0x32) | App → MCU | Microsteps 1@0, Cur_steps 1@1, Lengths 1@2, Firmware 1@3, Queue 1@4, Motion 1@5 | Ask the MCU to broadcast config / queue status / limits |
 | `Config_steps` | **100** (0x64) | MCU → App | Microstepping_M1 3@0, _M2 3@3 | A4988 microstepping as **log2 of the divisor**: 0 = full, 1 = ½, 2 = ¼, 3 = ⅛, 4 = 1/16 (max 4, initial 4) |
 | `Config_cur_step` | **101** (0x65) | MCU → App | Motor_1_cur_step 14@0, Motor_2 14@14 | Current step counters |
 | `Config_lengths` | **102** (0x66) | MCU → App | Length_1..5, 12 bits each @0,12,24,36,48 | Arm lengths [mm] |
-| `Config_firmware` | **103** (0x67) | MCU → App | Major 8@0, Minor 8@8 | Firmware version (0.2 since P-20) |
+| `Config_firmware` | **103** (0x67) | MCU → App | Major 8@0, Minor 8@8 | Firmware version (0.2 since P-20, 0.3 since P-21) |
 | `Status_queue` | **104** (0x68) | MCU → App | Free_slots 8@0, Queue_size 8@8, Received 16@16, Moving 1@32 | Motion queue, for [flow control](#flow-control-status_queue); also the answer to every `Set_motors` |
+| `Config_motion` | **105** (0x69) | MCU → App | Max_velocity 16@0, Acceleration 24@16, Pending 1@40 | Limits in use, or waiting for the motors to stop (Pending); the answer to every `Set_motion` |
 
 Not defined in the CSV: byte order (Intel/little-endian vs Motorola) and the signedness of
 `Set_motors`. The step ↔ angle relation is given by `settings.yaml → motor`.

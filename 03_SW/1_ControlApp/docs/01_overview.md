@@ -60,7 +60,7 @@ change; a test fails while it is stale).
 | `app` | `title`, `width`, `height`, `theme` (`dark`/`light`) | main window. These are first-start defaults: the last theme and window geometry are remembered (QSettings). |
 | `robot` | `lengths` (l1..l5 mm), `initial_position` (mm) | `Robot` |
 | `motor` | `steps_per_rev` (200), `microstepping` (16), `gear_ratio` (**3.75, still to be measured**), `invert` (left, right) | `MotorUnits` angle ↔ steps for the UART/RTT links (12000 steps per arm turn); firmware: same steps per turn, motor direction |
-| `motion` | `max_velocity` (3000 steps/s), `acceleration` (20000 steps/s²), `max_speed_jump` (200 steps/s), `queue_size` (32) | firmware motion planner, per motor (see [04](04_communication.md#firmware-motion)) |
+| `motion` | `max_velocity` (3000 steps/s), `acceleration` (20000 steps/s²), `max_speed_jump` (200 steps/s), `queue_size` (32) | firmware motion planner, per motor (see [04](04_communication.md#firmware-motion)); max velocity and acceleration are only the start values, the *Robot speed* card changes them at runtime |
 | `connection` | `link`: `can` \| `serial` \| `rtt` | link selected at start; switch it in the Connection card |
 | `can` | `interface`, `channel`, `bitrate`, `relative` (false = absolute steps) | `CanMotorLink` → `CANCommunicationHandler` (`relative` is reserved for P-05). Use `interface: virtual` to try Connect on Windows. |
 | `serial` | `port` (`COM3`), `baudrate` (115200) | `SerialMotorLink` (USB-UART adapter on USART2) |
@@ -87,6 +87,7 @@ position, Motors, Motion, Drawing). The status bar shows the pen, the motor angl
 | Replay | *▶ Play* or **P**. Speed 0.5× / 1× / 2× / 4×, *Loop* switch. Any manual move stops the replay. |
 | Save / open a take | *Save…* / *Open…* or **Ctrl+S** / **Ctrl+O**, as `*.motion.json` (default folder `recordings/`). |
 | Recorded path | *Drawing → Recorded path* shows the take as a ghost (solid = ink, dotted = pen-up travel). |
+| Robot speed | *Robot speed* card: max speed (steps/s) and acceleration (steps/s²) of each motor, with the arm's °/s below. Sent on Enter and on every Connect; a lower acceleration applies once the robot stops. |
 | Theme | ☀/☾ button or **Ctrl+T** |
 | Connect | *Connect* opens the bus from `settings.yaml → can`. Errors are shown in the card. |
 

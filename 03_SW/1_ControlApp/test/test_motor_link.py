@@ -21,7 +21,7 @@ from src.gui.motor_link import CanMotorLink, RttMotorLink, SerialMotorLink, Stre
 from .test_stream_protocol import FW_REPLIES
 
 MOTOR = MotorConfig(steps_per_rev=200, microstepping=16, gear_ratio=3)  # 9600 steps per arm turn
-REQ_ALL = sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True, queue=True))
+REQ_ALL = sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(True, True, True, True, True, True))
 REQ_QUEUE = sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(queue=True))
 
 
@@ -177,7 +177,7 @@ def test_keep_alive_asks_for_the_step_counters():
         echoed = link._transport.port.read(64)
     finally:
         link.close()
-    assert echoed == sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True, queue=True))
+    assert echoed == sp.encode_frame(sp.ID_REQ_MCU, sp.req_mcu_payload(cur_steps=True, queue=True, motion=True))
     link = CanMotorLink(CanConfig(interface="virtual"))
     link.keep_alive()  # CAN: no-op
     assert link.poll() is None
@@ -221,9 +221,25 @@ def test_serial_link_without_pyserial(monkeypatch):
         SerialMotorLink(SerialConfig(), MOTOR).open()
 
 
+def test_motion_limits_go_out_at_once_and_the_answer_is_shown():
+    link = open_loop_link()  # no Status_queue yet: points would wait, limits do not
+    try:
+        link.set_motion_limits(1500, 50000)
+        assert link._transport.port.read(64) == sp.encode_frame(sp.ID_SET_MOTION, sp.set_motion_payload(1500, 50000))
+        assert link.poll().motion is None  # our echo is not an answer
+        link._transport.port.write(sp.encode_frame(sp.ID_CONFIG_MOTION, bytes.fromhex("DC 05 50 C3 00 01")))
+        info = link.poll()
+        assert info.motion == (1500, 50000) and info.motion_pending
+    finally:
+        link.close()
+    CanMotorLink(CanConfig(interface="virtual")).set_motion_limits(1500, 50000)  # interim CAN: ignored
+
+
 def test_stream_link_send_needs_connection():
     with pytest.raises(ConnectionError):
         SerialMotorLink(SerialConfig(), MOTOR).send_motor_angles(0, 0)
+    with pytest.raises(ConnectionError):
+        SerialMotorLink(SerialConfig(), MOTOR).set_motion_limits(1000, 1000)
     SerialMotorLink(SerialConfig(), MOTOR).close()  # closing twice / unopened is harmless
 
 

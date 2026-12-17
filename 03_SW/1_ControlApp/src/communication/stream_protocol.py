@@ -20,14 +20,18 @@ MAX_DLC: int = 8
 # Message IDs from MotorCAN.csv
 ID_SET_MOTORS: int = 10
 ID_SET_STEPS: int = 15
+ID_SET_MOTION: int = 20
 ID_REQ_MCU: int = 50
 ID_CONFIG_STEPS: int = 100
 ID_CONFIG_CUR_STEP: int = 101
 ID_CONFIG_LENGTHS: int = 102
 ID_CONFIG_FIRMWARE: int = 103
 ID_STATUS_QUEUE: int = 104
+ID_CONFIG_MOTION: int = 105
 
 UINT32_MASK: int = 0xFFFF_FFFF
+MAX_VELOCITY_MAX: int = 0xFFFF  # Set_motion: 16 bits [steps/s]
+ACCELERATION_MAX: int = 0xFF_FFFF  # Set_motion: 24 bits [steps/s²]
 
 
 def crc8(data: bytes, crc: int = 0) -> int:
@@ -99,11 +103,32 @@ def set_motors_payload(steps_1: int, steps_2: int) -> bytes:
 
 
 def req_mcu_payload(microsteps: bool = False, cur_steps: bool = False, lengths: bool = False,
-                    firmware: bool = False, queue: bool = False) -> bytes:
-    """Req_mcu: one request flag per reply message, bits 0..4 (bit 4 = Status_queue)."""
+                    firmware: bool = False, queue: bool = False, motion: bool = False) -> bytes:
+    """Req_mcu: one request flag per reply message, bits 0..5 (4 = Status_queue, 5 = Config_motion)."""
     return bytes([
         int(microsteps) | int(cur_steps) << 1 | int(lengths) << 2 | int(firmware) << 3 | int(queue) << 4
+        | int(motion) << 5
     ])
+
+
+def set_motion_payload(max_velocity: int, acceleration: int) -> bytes:
+    """Set_motion: max velocity 16@0 [steps/s], acceleration 24@16 [steps/s²]."""
+    if not 0 < max_velocity <= MAX_VELOCITY_MAX or not 0 < acceleration <= ACCELERATION_MAX:
+        raise ValueError(f"motion limits out of range: {max_velocity} steps/s, {acceleration} steps/s²")
+    return max_velocity.to_bytes(2, "little") + acceleration.to_bytes(3, "little")
+
+
+@dataclass(frozen=True)
+class MotionStatus:
+    """Config_motion (ID 105): the motion limits the firmware uses."""
+
+    max_velocity: int  # [steps/s]
+    acceleration: int  # [steps/s²]
+    pending: bool  # a Set_motion waits until the motors have stopped (lower acceleration)
+
+
+def decode_config_motion(payload: bytes) -> MotionStatus:
+    return MotionStatus(get_signal(payload, 0, 16), get_signal(payload, 16, 24), bool(get_signal(payload, 40, 1)))
 
 
 @dataclass(frozen=True)

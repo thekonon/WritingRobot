@@ -224,6 +224,22 @@ open items live in [07_proposals.md](07_proposals.md).
   after a reconnect, RTT polling too slow for short points, the float maths in the step interrupt
   (56 → 8.4 µs). Now 60 firmware PC tests, 240 app tests. Still to try with motors connected.
 
+### P-21 Max speed and acceleration from the GUI, changed at runtime
+- **Status:** `done`
+- **Requested by:** you (2026-12-17): change max speed and acceleration from the GUI, and let the
+  firmware change them while it runs.
+- **What:** Protocol: `Set_motion` (ID 20: max velocity 16 bits, acceleration 24 bits),
+  `Config_motion` (ID 105, plus Pending), `Req_mcu` bit 5, firmware 0.3. Firmware:
+  `Planner::requestLimits` applies higher limits and a lower max velocity at once (the step
+  generator brakes down to it); a lower acceleration waits until the queue is empty, while
+  `Status_queue` reports no free slots. App: *Robot speed* card (steps/s, steps/s², hint in °/s at
+  the arm), `RobotViewModel.set_motion_limits`, sent at once and on every Connect;
+  `settings.yaml → motion` gives the start values. `max_speed_jump` stays a setting.
+- **Result:** Done 2026-12-17. See [04](04_communication.md#firmware-motion). 70 firmware PC tests,
+  256 app tests at 100 % coverage. On the board (motors unplugged) `hardware_test.py` cases G–G3
+  pass: higher limits at once, max velocity lowered mid-move without a stop or lost steps, a lower
+  acceleration pending until the stop and then exact to 0.05 %.
+
 ---
 
 ## Answered questions

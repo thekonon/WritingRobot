@@ -513,6 +513,131 @@ void test_inverted_motor_steps_with_dir_high_for_backward()
 	TEST_ASSERT_EQUAL_UINT32(0, port.ODR & (1u << 0));
 }
 
+/* ------------------------------------------------------------ limits changed at runtime (Set_motion) */
+
+void test_new_limits_apply_at_once_when_idle()
+{
+	Planner planner(LIMITS);
+	TEST_ASSERT_TRUE(planner.requestLimits({1000.0f, 5000.0f, 100.0f}));
+	TEST_ASSERT_FALSE(planner.limitsPending());
+	TEST_ASSERT_EQUAL_FLOAT(1000.0f, planner.limits().maxVelocity);
+	TEST_ASSERT_EQUAL_UINT32(32u * 5000u, planner.stepConstants().accelSq16);
+
+	StepGenerator generator(planner);
+	push(planner, 3000, 0);
+	Trace trace;
+	run(generator, trace);
+	// 1000 steps/s, 5000 steps/s^2: 3000 / 1000 + 1000 / 5000 = 3.2 s
+	TEST_ASSERT_DOUBLE_WITHIN(0.005 * 3.2, 3.2 - sqrt(2.0 / 5000.0), trace.timeS() - trace.delayUs[0] * 1e-6);
+	TEST_ASSERT_TRUE(trace.maxSpeed() <= 1000.0);
+}
+
+void test_invalid_limits_are_refused()
+{
+	Planner planner(LIMITS);
+	TEST_ASSERT_FALSE(planner.requestLimits({0.0f, 20000.0f, 200.0f}));
+	TEST_ASSERT_FALSE(planner.requestLimits({3000.0f, -1.0f, 200.0f}));
+	TEST_ASSERT_EQUAL_FLOAT(V_MAX, planner.limits().maxVelocity);
+	TEST_ASSERT_EQUAL_FLOAT(ACCEL, planner.limits().acceleration);
+}
+
+void test_higher_limits_apply_while_moving_and_raise_the_plan()
+{
+	Planner planner(LIMITS);
+	push(planner, 1000, 0);
+	push(planner, 2000, 0);
+	push(planner, 2010, 0);
+	TEST_ASSERT_TRUE(planner.requestLimits({4000.0f, 2.0f * ACCEL, JUMP}));
+	TEST_ASSERT_FALSE(planner.limitsPending());
+	TEST_ASSERT_EQUAL_UINT32(Planner::CAPACITY - 3, planner.freeSlots());
+	planner.pop();
+	// The middle block may now end at sqrt(2 x 40000 x 10) = 894 instead of 632 steps/s
+	TEST_ASSERT_DOUBLE_WITHIN(0.5, sqrt(2.0 * 2.0 * ACCEL * 10.0), planner.front()->exitSpeed);
+}
+
+void test_lower_acceleration_waits_until_the_queue_ran_empty()
+{
+	Planner planner(LIMITS);
+	StepGenerator generator(planner);
+	push(planner, 3000, 0);
+	TEST_ASSERT_TRUE(planner.requestLimits({V_MAX, ACCEL / 4.0f, JUMP}));
+	TEST_ASSERT_TRUE(planner.limitsPending());
+	TEST_ASSERT_EQUAL_FLOAT(ACCEL / 4.0f, planner.requestedLimits().acceleration);
+	TEST_ASSERT_EQUAL_UINT32(0, planner.freeSlots());   // the app is told to wait
+	const int32_t more[2] = {6000, 0};
+	TEST_ASSERT_FALSE(planner.push(more));
+
+	Trace first;
+	run(generator, first);   // the queued move still runs with the old limits, to rest
+	TEST_ASSERT_DOUBLE_WITHIN(0.002 * 1.15, restToRestTime(3000), first.timeS());
+	TEST_ASSERT_EQUAL_FLOAT(ACCEL, planner.limits().acceleration);
+
+	planner.update();   // main loop: queue empty -> apply
+	TEST_ASSERT_FALSE(planner.limitsPending());
+	TEST_ASSERT_EQUAL_FLOAT(ACCEL / 4.0f, planner.limits().acceleration);
+	TEST_ASSERT_EQUAL_UINT32(Planner::CAPACITY, planner.freeSlots());
+
+	push(planner, 6000, 0);
+	Trace second;
+	run(generator, second);
+	// 3000 / 3000 + 3000 / 5000 = 1.6 s with the new acceleration
+	TEST_ASSERT_DOUBLE_WITHIN(0.005 * 1.6, 1.6, second.timeS());
+}
+
+void test_update_without_a_pending_change_does_nothing()
+{
+	Planner planner(LIMITS);
+	push(planner, 100, 0);
+	planner.update();
+	TEST_ASSERT_EQUAL_UINT32(1, planner.count());
+	TEST_ASSERT_EQUAL_FLOAT(V_MAX, planner.limits().maxVelocity);
+}
+
+void test_newer_request_replaces_a_pending_one()
+{
+	Planner planner(LIMITS);
+	push(planner, 100, 0);
+	planner.requestLimits({V_MAX, 1000.0f, JUMP});
+	planner.requestLimits({V_MAX, 2000.0f, JUMP});
+	TEST_ASSERT_EQUAL_FLOAT(2000.0f, planner.requestedLimits().acceleration);
+	planner.requestLimits({V_MAX, ACCEL, JUMP});   // back to the current ones: nothing to wait for
+	TEST_ASSERT_FALSE(planner.limitsPending());
+}
+
+void test_lower_max_velocity_slows_down_smoothly_while_moving()
+{
+	Planner planner(LIMITS);
+	StepGenerator generator(planner);
+	push(planner, 6000, 0);
+	Trace trace;
+	run(generator, trace, 1000);   // cruising at 3000
+	TEST_ASSERT_TRUE(planner.requestLimits({1500.0f, ACCEL, JUMP}));
+	TEST_ASSERT_FALSE(planner.limitsPending());   // applies at once
+	run(generator, trace);
+
+	TEST_ASSERT_EQUAL_INT32(6000, trace.position[0]);
+	// Braking from 3000 to 1500 at a: (3000^2 - 1500^2) / 2a = 169 steps, no faster than before
+	for (size_t i = 1000; i < 1169; i++) TEST_ASSERT_TRUE(trace.speed(i) <= trace.speed(i - 1) + 1.0);
+	TEST_ASSERT_TRUE(trace.speed(1100) > 1600.0);   // gradually, not at once
+	TEST_ASSERT_TRUE(trace.minSpeed(1200, 5800) >= 1495.0);
+	TEST_ASSERT_TRUE(trace.maxSpeed() <= V_MAX);
+	double top = 0;
+	for (size_t i = 1200; i < trace.steps(); i++) top = trace.speed(i) > top ? trace.speed(i) : top;
+	TEST_ASSERT_TRUE(top <= 1500.0);
+}
+
+void test_higher_max_velocity_speeds_up_while_moving()
+{
+	Planner planner({1500.0f, ACCEL, JUMP});
+	StepGenerator generator(planner);
+	push(planner, 6000, 0);
+	Trace trace;
+	run(generator, trace, 500);
+	TEST_ASSERT_TRUE(planner.requestLimits(LIMITS));
+	run(generator, trace);
+	TEST_ASSERT_TRUE(trace.minSpeed(1000, 5000) >= CRUISE);   // went up to the new 3000
+}
+
 int main()
 {
 	UNITY_BEGIN();
@@ -540,5 +665,13 @@ int main()
 	RUN_TEST(test_gentle_acceleration_and_long_single_steps);
 	RUN_TEST(test_reset_forgets_queued_moves);
 	RUN_TEST(test_inverted_motor_steps_with_dir_high_for_backward);
+	RUN_TEST(test_new_limits_apply_at_once_when_idle);
+	RUN_TEST(test_invalid_limits_are_refused);
+	RUN_TEST(test_higher_limits_apply_while_moving_and_raise_the_plan);
+	RUN_TEST(test_lower_acceleration_waits_until_the_queue_ran_empty);
+	RUN_TEST(test_update_without_a_pending_change_does_nothing);
+	RUN_TEST(test_newer_request_replaces_a_pending_one);
+	RUN_TEST(test_lower_max_velocity_slows_down_smoothly_while_moving);
+	RUN_TEST(test_higher_max_velocity_speeds_up_while_moving);
 	return UNITY_END();
 }

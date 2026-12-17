@@ -85,7 +85,11 @@ StepGenerator::Step StepGenerator::next()
 	}
 	else if (q <= exitSq || q - exitSq <= brakeRoom)
 	{
-		nextSq = q > k.maxSq16 ? k.maxSq16 : q;             // cruise
+		nextSq = q;                                         // cruise
+		if (q > k.maxSq16)                                  // max velocity was lowered: brake to it
+		{
+			nextSq = q - k.maxSq16 > k.accelSq16 ? q - k.accelSq16 : k.maxSq16;
+		}
 	}
 	else
 	{

@@ -19,6 +19,8 @@ class FakeLink:
         self.is_connected = False
         self.sent: list[tuple[float, float]] = []
         self.pings = 0
+        self.limits: list[tuple[int, int]] = []
+        self.fail_limits = False
 
     def open(self) -> None:
         if self.fail_open:
@@ -33,6 +35,11 @@ class FakeLink:
 
     def keep_alive(self) -> None:
         self.pings += 1
+
+    def set_motion_limits(self, max_velocity: int, acceleration: int) -> None:
+        if self.fail_limits:
+            raise OSError("cable pulled")
+        self.limits.append((max_velocity, acceleration))
 
     def poll(self):
         return None
@@ -155,6 +162,43 @@ def test_send_error_is_reported(vm):
     vm.connect_link()
     assert vm.link_state is LinkState.ERROR
     assert states[-1] == (LinkState.ERROR, "Sending failed: bus off")
+
+
+def test_motion_limits_start_from_the_settings_and_go_out_on_connect(qapp):
+    from src.config import MotionConfig, MotorConfig
+
+    vm = RobotViewModel(Robot(), FakeLink(), motion=MotionConfig(max_velocity=2500.4, acceleration=9000),
+                        motor=MotorConfig(gear_ratio=3))
+    assert vm.motion_limits == (2500, 9000)
+    assert vm.steps_per_arm_turn == 9600
+    vm.set_motion_limits(2000, 8000)  # disconnected: only remembered
+    assert vm.link.limits == []
+    vm.connect_link()
+    assert vm.link.limits == [(2000, 8000)]  # also after a robot reset, before the first point
+    assert RobotViewModel(Robot(), FakeLink()).steps_per_arm_turn == 12000  # defaults: settings.yaml
+
+
+def test_motion_limits_change_while_connected(vm):
+    changes = collect(vm.motionLimitsChanged)
+    vm.connect_link()
+    vm.set_motion_limits(4000, 30000)
+    vm.set_motion_limits(4000, 30000)  # same again: nothing to send
+    assert vm.link.limits[-1] == (4000, 30000) and len(vm.link.limits) == 2
+    assert changes == [(4000, 30000)]
+
+
+@pytest.mark.parametrize("limits", [(0, 1000), (16001, 1000), (1000, 0), (1000, 0x100_0000)])
+def test_motion_limits_out_of_range_are_refused(vm, limits):
+    with pytest.raises(ValueError):
+        vm.set_motion_limits(*limits)
+    assert vm.motion_limits == (3000, 20000)
+
+
+def test_motion_limits_send_error_is_reported(vm):
+    vm.connect_link()
+    vm.link.fail_limits = True
+    vm.set_motion_limits(1000, 1000)
+    assert vm.link_state is LinkState.ERROR
 
 
 def test_keep_alive_only_while_connected(vm):

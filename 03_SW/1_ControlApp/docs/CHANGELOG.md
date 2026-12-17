@@ -3,6 +3,19 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – Robot speed from the GUI (P-21)
+
+- **GUI:** new *Robot speed* card: max speed (steps/s, up to 16 000) and acceleration (steps/s²)
+  of each motor, with the arm's °/s and the time to full speed. Sent on Enter and on every Connect;
+  the start values come from `settings.yaml → motion`. The robot line shows the limits in use and
+  *new ones when stopped* while they wait.
+- **Protocol:** `Set_motion` (ID 20) and `Config_motion` (ID 105), `Req_mcu` bit 5; `MotorCAN.csv`
+  and `data.c` now 29 signals. Firmware 0.3. The interim CAN link ignores the limits (P-05).
+- **Firmware:** higher limits and a lower max velocity apply at once, also while moving (the
+  motors brake down smoothly); a lower acceleration waits until the queue has run out.
+- **Tested:** 70 firmware PC tests, 256 app tests (100 %); on the board the new hardware cases
+  G–G3 pass.
+
 ## 2026-12-17 – P-20 tried on the board
 
 - **Hardware test** (`2_Firmware/test/hardware_test.py`, motors unplugged): one 6000-step move takes

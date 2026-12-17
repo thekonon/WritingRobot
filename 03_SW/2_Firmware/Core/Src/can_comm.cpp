@@ -66,7 +66,7 @@ bool init(CAN_HandleTypeDef *hcan)
 	filter.FilterIdHigh = static_cast<uint32_t>(ID_SET_MOTORS) << 5;
 	filter.FilterIdLow = static_cast<uint32_t>(ID_SET_STEPS) << 5;
 	filter.FilterMaskIdHigh = static_cast<uint32_t>(ID_REQ_MCU) << 5;
-	filter.FilterMaskIdLow = static_cast<uint32_t>(ID_REQ_MCU) << 5;   // 4th slot unused
+	filter.FilterMaskIdLow = static_cast<uint32_t>(ID_SET_MOTION) << 5;
 	filter.FilterFIFOAssignment = CAN_FILTER_FIFO0;
 	filter.FilterActivation = ENABLE;
 	filter.SlaveStartFilterBank = 14;   // only relevant on dual-CAN parts

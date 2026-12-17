@@ -74,8 +74,28 @@ public:
 
 	explicit Planner(const Limits &limits);
 
-	/** Change the limits (maxVelocity is capped at MAX_VELOCITY_LIMIT). Only while the queue is empty. */
+	/** Set the limits (maxVelocity is capped at MAX_VELOCITY_LIMIT). Only while the queue is empty;
+	 *  at runtime use requestLimits(). */
 	void setLimits(const Limits &limits);
+
+	/**
+	 * Change the limits at runtime (ControlApp: Set_motion). Higher limits and a lower max
+	 * velocity apply at once, also while moving (the queued moves are replanned; a lower speed
+	 * is reached with the set deceleration). A lower acceleration or speed jump would break the
+	 * braking already planned, so it waits: no new moves are taken (freeSlots() = 0) until the
+	 * queue has run empty - which always ends at rest - and update() applies it.
+	 * @return false for invalid limits (not positive); nothing changes then.
+	 */
+	bool requestLimits(const Limits &limits);
+
+	/** Main loop: applies limits that requestLimits() had to hold back, once the queue is empty. */
+	void update();
+
+	/** True while requested limits wait for the queue to run empty. */
+	bool limitsPending() const { return m_limitsPending; }
+
+	/** The limits that will apply: the pending ones, or else the current ones. */
+	const Limits &requestedLimits() const { return m_limitsPending ? m_pendingLimits : m_limits; }
 	const Limits &limits() const { return m_limits; }
 	const StepConstants &stepConstants() const { return m_constants; }
 
@@ -84,7 +104,8 @@ public:
 
 	/**
 	 * Add a move to the absolute @p target [steps]. A target equal to the last one adds
-	 * nothing but is accepted. @return false if the queue is full (nothing added).
+	 * nothing but is accepted. @return false if the queue is full or new limits are pending
+	 * (nothing added).
 	 */
 	bool push(const int32_t target[NUM_AXES]);
 
@@ -95,7 +116,7 @@ public:
 	int32_t lastTarget(uint8_t axis) const { return m_lastTarget[axis]; }
 
 	uint32_t count() const { return m_tail - m_head; }
-	uint32_t freeSlots() const { return CAPACITY - count(); }
+	uint32_t freeSlots() const { return m_limitsPending ? 0u : CAPACITY - count(); }
 	bool empty() const { return m_tail == m_head; }
 
 	/* Step timer interrupt side ------------------------------------------------------*/
@@ -107,10 +128,13 @@ public:
 	void pop();
 
 private:
-	void planBackward();
+	void planBackward(bool full = false);
+	void replanAll();
 	float cornerSpeed(const Block &previous, const Block &next) const;
 
 	Limits m_limits;
+	Limits m_pendingLimits;
+	bool m_limitsPending;
 	StepConstants m_constants;
 	Block m_blocks[CAPACITY];
 	volatile uint32_t m_head;   // written by the interrupt only

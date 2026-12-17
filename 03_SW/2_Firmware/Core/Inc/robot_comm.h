@@ -25,7 +25,7 @@ namespace robot_comm
 
 /* Values reported in Config_firmware. */
 constexpr uint8_t FIRMWARE_VERSION_MAJOR = 0;
-constexpr uint8_t FIRMWARE_VERSION_MINOR = 2;
+constexpr uint8_t FIRMWARE_VERSION_MINOR = 3;
 
 /* Reply flags, one per Config_* message. Each link keeps its own mask of pending replies. */
 enum ReplyFlag : uint8_t
@@ -35,6 +35,7 @@ enum ReplyFlag : uint8_t
 	REPLY_LENGTHS  = 1u << 2,   ///< Config_lengths
 	REPLY_FIRMWARE = 1u << 3,   ///< Config_firmware
 	REPLY_QUEUE    = 1u << 4,   ///< Status_queue (also the answer to every Set_motors)
+	REPLY_MOTION   = 1u << 5,   ///< Config_motion (also the answer to Set_motion)
 };
 
 /** Set_motors received but not yet taken by the motion planner. */
@@ -43,7 +44,8 @@ constexpr uint8_t SET_MOTORS_FIFO_SIZE = 8;
 /**
  * Handle one received message (any ID; unknown IDs are ignored).
  * @return the ReplyFlag bits to answer with, to be OR-ed into the link's pending mask:
- *         what Req_mcu asked for, REPLY_QUEUE for Set_motors, 0 for all other messages.
+ *         what Req_mcu asked for, REPLY_QUEUE for Set_motors, REPLY_MOTION for Set_motion,
+ *         0 for all other messages.
  */
 uint8_t handleMessage(uint16_t id, const uint8_t *data, uint8_t dlc);
 
@@ -62,6 +64,9 @@ void popSetMotors();
 /** Set_motors waiting here (not in the planner yet). */
 uint8_t waitingSetMotors();
 
+/** Fetch the newest Set_motion. Returns false if nothing new arrived since the last call. */
+bool takeSetMotion(can_protocol::SetMotion &out);
+
 /** Fetch the newest Set_stepps. Returns false if nothing new arrived since the last call. */
 bool takeSetSteps(can_protocol::SetSteps &out);
 
@@ -72,6 +77,9 @@ bool takeSetSteps(can_protocol::SetSteps &out);
  * planner; the Set_motors still waiting here are subtracted before it is reported.
  */
 void setQueueStatus(uint8_t plannerFree, uint8_t queueSize, bool moving);
+
+/** Motion limits in effect [steps/s, steps/s^2] and whether a change waits, reported in Config_motion. */
+void setMotionStatus(float maxVelocity, float acceleration, bool pending);
 
 /** Current step counters, reported in Config_cur_step. */
 void setCurrentSteps(uint16_t motor1, uint16_t motor2);

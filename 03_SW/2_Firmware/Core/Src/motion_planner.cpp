@@ -37,7 +37,7 @@ uint32_t speedToSq16(float speed)
 }
 
 Planner::Planner(const Limits &limits)
-	: m_limits(), m_constants(), m_blocks{}, m_head(0), m_tail(0), m_lastTarget{0, 0}
+	: m_limits(), m_pendingLimits(), m_limitsPending(false), m_constants(), m_blocks{}, m_head(0), m_tail(0), m_lastTarget{0, 0}
 {
 	setLimits(limits);
 }
@@ -61,9 +61,35 @@ void Planner::reset(const int32_t position[NUM_AXES])
 	}
 }
 
+bool Planner::requestLimits(const Limits &limits)
+{
+	if (!(limits.maxVelocity > 0.0f && limits.acceleration > 0.0f && limits.maxSpeedJump > 0.0f)) return false;
+
+	const bool moving = !empty();
+	if (moving && (limits.acceleration < m_limits.acceleration || limits.maxSpeedJump < m_limits.maxSpeedJump))
+	{
+		m_pendingLimits = limits;   // braking already planned needs the old ones: wait for rest
+		m_limitsPending = true;
+		return true;
+	}
+	m_limitsPending = false;
+	setLimits(limits);
+	if (moving) replanAll();
+	return true;
+}
+
+void Planner::update()
+{
+	if (m_limitsPending && empty())   // no new moves were taken meanwhile, so it stays empty
+	{
+		setLimits(m_pendingLimits);
+		m_limitsPending = false;
+	}
+}
+
 bool Planner::push(const int32_t target[NUM_AXES])
 {
-	if (count() >= CAPACITY) return false;
+	if (count() >= CAPACITY || m_limitsPending) return false;
 
 	const uint32_t tail = m_tail;
 	Block &block = m_blocks[tail & INDEX_MASK];
@@ -112,9 +138,11 @@ void Planner::pop()
  * From the newest block back to the oldest: each block may end only as fast as
  *   - the corner to the next block allows (next.maxEntrySpeed), and
  *   - the next block can still brake from, to its own exit speed (v^2 = v_exit^2 + 2 a s).
- * A new block only raises these speeds, so the walk stops where nothing changes any more.
+ * A new block only raises these speeds, so the walk stops where nothing changes any more
+ * (@p full: walk the whole queue, after a change of the limits). Speeds are only ever raised:
+ * the step interrupt may be using them right now.
  */
-void Planner::planBackward()
+void Planner::planBackward(bool full)
 {
 	const uint32_t head = m_head;   // the interrupt may pop meanwhile; a stale block is harmless
 	const uint32_t newest = m_tail - 1;
@@ -126,12 +154,32 @@ void Planner::planBackward()
 	{
 		index--;
 		Block &block = m_blocks[index & INDEX_MASK];
-		if (index != newest && block.exitSpeed == next) break;   // the rest is up to date
-		block.exitSq16 = speedToSq16(next);   // only rises, like exitSpeed
-		block.exitSpeed = next;
-		const float brakeFrom = sqrtf(next * next + twoA * static_cast<float>(block.length));
+		if (index != newest)
+		{
+			if (!full && block.exitSpeed == next) break;   // the rest is up to date
+			if (next > block.exitSpeed)
+			{
+				block.exitSq16 = speedToSq16(next);   // only rises, like exitSpeed
+				block.exitSpeed = next;
+			}
+		}
+		const float exit = block.exitSpeed;
+		const float brakeFrom = sqrtf(exit * exit + twoA * static_cast<float>(block.length));
 		next = minf(block.maxEntrySpeed, brakeFrom);   // = exit speed of the block before
 	}
+}
+
+/** New limits while moving: corners may get faster (never slower), then all exit speeds. */
+void Planner::replanAll()
+{
+	const uint32_t head = m_head;
+	for (uint32_t index = head + 1; index != m_tail; index++)   // the oldest block's start is history
+	{
+		Block &block = m_blocks[index & INDEX_MASK];
+		const float corner = cornerSpeed(m_blocks[(index - 1) & INDEX_MASK], block);
+		if (corner > block.maxEntrySpeed) block.maxEntrySpeed = corner;
+	}
+	planBackward(true);
 }
 
 /**
