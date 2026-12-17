@@ -3,6 +3,16 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – Shortest way across 0 (firmware)
+
+- **Firmware:** `motion::nearestTarget()` (`motion_wrap.h/.cpp`): a wrapped target (0 … 9599) becomes
+  the absolute target nearest to the motor's current target, so arms cross 0 and go below it the short
+  way (at 5, request 9595 → −5). `applyCommands()` uses it; `Config_cur_step` reports the angle
+  within one turn instead of clamping negatives to 0. `STEPS_PER_ARM_TURN` = 9600 in `main.cpp`.
+- **Tests:** new `03_SW/2_Firmware/test` (CMake + Unity from 3_TCurveLib, fake HAL): 16 tests, incl.
+  the real `A4988` class stepping 5 → −5 in 10 pulses and a sweep across 0 both ways. All pass.
+  ARM build 16.9 KB / 32 KB flash.
+
 ## 2026-12-17 – Link diagnostics
 
 - **Found:** "nothing happens on Connect" was RTT without a running OpenOCD server; the board itself

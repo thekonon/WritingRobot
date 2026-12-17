@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "can_comm.h"
+#include "motion_wrap.h"
 #include "robot_comm.h"
 #include "rtt.h"
 #include "stream_comm.h"
@@ -46,6 +47,10 @@ constexpr uint16_t STEP_INTERVAL_TICKS = 5;
 // If a motor turns the wrong way, flip its flag.
 constexpr bool MOTOR_LEFT_INVERT = false;
 constexpr bool MOTOR_RIGHT_INVERT = false;
+
+// Steps per arm turn = steps/rev x microstepping x gear ratio. Must match config.yaml -> motor
+// in the ControlApp (200 x 16 x 3). Used to take the shortest way across 0 (motion_wrap.h).
+constexpr int32_t STEPS_PER_ARM_TURN = 200 * 16 * 3;
 
 /* USER CODE END PD */
 
@@ -105,7 +110,7 @@ static void applyCommands()
 	can_protocol::SetMotors target;
 	if (robot_comm::takeSetMotors(target))
 	{
-		// Absolute steps; negative angles arrive as two's complement
+		// The app sends angles wrapped to one turn (0 .. STEPS_PER_ARM_TURN-1)
 		const int32_t left = static_cast<int32_t>(target.motor1);
 		const int32_t right = static_cast<int32_t>(target.motor2);
 		if (!synced)
@@ -114,8 +119,10 @@ static void applyCommands()
 			motorRight.setSteps(right);
 			synced = true;
 		}
-		motorLeft.moveTo(left);
-		motorRight.moveTo(right);
+		// Shortest way from where each motor is heading, also across 0 and below it:
+		// at 5 steps, a request for 9595 (= -5) moves -10 steps to -5, not +9590.
+		motorLeft.moveTo(motion::nearestTarget(motorLeft.getTarget(), left, STEPS_PER_ARM_TURN));
+		motorRight.moveTo(motion::nearestTarget(motorRight.getTarget(), right, STEPS_PER_ARM_TURN));
 	}
 
 	can_protocol::SetSteps steps;
@@ -125,11 +132,11 @@ static void applyCommands()
 		synced = true;
 	}
 
-	// Reported in Config_cur_step (14 bits, so negative positions show as 0)
-	const int32_t left = motorLeft.getSteps();
-	const int32_t right = motorRight.getSteps();
-	robot_comm::setCurrentSteps(static_cast<uint16_t>(left < 0 ? 0 : (left > 16383 ? 16383 : left)),
-	                            static_cast<uint16_t>(right < 0 ? 0 : (right > 16383 ? 16383 : right)));
+	// Reported in Config_cur_step as the angle within one turn (0 .. 9599 fits the 14 bits);
+	// the counters themselves keep counting below 0 and past a full turn
+	robot_comm::setCurrentSteps(
+		static_cast<uint16_t>(motion::nearestTarget(STEPS_PER_ARM_TURN / 2 - 1, motorLeft.getSteps(), STEPS_PER_ARM_TURN)),
+		static_cast<uint16_t>(motion::nearestTarget(STEPS_PER_ARM_TURN / 2 - 1, motorRight.getSteps(), STEPS_PER_ARM_TURN)));
 }
 
 /**

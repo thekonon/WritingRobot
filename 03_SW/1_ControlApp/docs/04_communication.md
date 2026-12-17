@@ -53,6 +53,12 @@ Notes:
 - `Set_motors` targets are **absolute microsteps**, 0 = arm along +X, 9600 per arm turn
   (200 × 16 × gear ratio 3). `A4988::moveTo()` steps there at a constant **2000 steps/s**
   (75 °/s at the arm), set by `STEP_INTERVAL_TICKS` in `main.cpp`; a new target replaces the old one.
+- **Shortest way across 0:** the app sends angles wrapped to one turn (0 … 9599). The firmware
+  (`motion::nearestTarget`, `Core/Src/motion_wrap.cpp`) moves to the equivalent target nearest to
+  where the motor is heading, so at step 5 a request for 9595 (= −5) moves −10 steps, not +9590. The
+  step counters go below 0 and past a full turn; `Config_cur_step` reports them wrapped to 0 … 9599.
+  `STEPS_PER_ARM_TURN` in `main.cpp` (200 × 16 × 3) must match `config.yaml → motor`.
+  Tests: `03_SW/2_Firmware/test` (Unity, `cmake -S . -B build -G "MinGW Makefiles"`).
 - **No homing:** the first `Set_motors` after an MCU reset only *sets* the step counters. Put the
   arms in the pose the app shows, then press Connect (the app sends that pose at once).
 - A motor turning the wrong way: flip `MOTOR_LEFT_INVERT` / `MOTOR_RIGHT_INVERT` in `main.cpp`.
