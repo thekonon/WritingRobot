@@ -8,3 +8,5 @@ build
 Makefile.txt
 lib
 log.log
+*.pyd
+*.dll

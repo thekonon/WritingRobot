@@ -19,10 +19,10 @@
 // #include <stdexcept>        // For exceptions (optional, if using C++)
 #include <math.h>
 #include "tcurve_export.h"
-// #ifdef __cplusplus
-// extern "C"
-// {
-// #endif
+#ifdef __cplusplus
+extern "C"
+{
+#endif
     /* _____________________________________________________________________*/
 
     // Enum for curve type selection @curve_type_definition
@@ -96,8 +96,8 @@
 
     /* _____________________________________________________________________*/
 
-// #ifdef __cplusplus
-// }
-// #endif
+#ifdef __cplusplus
+}
+#endif
 
 #endif // TCURVE_H

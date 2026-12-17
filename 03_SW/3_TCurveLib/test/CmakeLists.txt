@@ -11,6 +11,13 @@ target_sources(TCurveTests PRIVATE ${UNITY_SRC})
 # Link with the TCurve library
 target_link_libraries(TCurveTests PRIVATE TCurve)
 
+# Make the shared library available when the test executable starts
+add_custom_command(TARGET TCurveTests POST_BUILD
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different
+		$<TARGET_FILE:TCurve>
+		$<TARGET_FILE_DIR:TCurveTests>
+)
+
 # Ensure TCurve is built before running tests
 add_dependencies(TCurveTests TCurve)
 

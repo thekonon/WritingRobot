@@ -1,13 +1,30 @@
 import tcurve
 import matplotlib.pyplot as plt
 import numpy as np
-from typing import Any, Tuple
+import time
+from functools import wraps
+from typing import Any, Tuple, Callable, ParamSpec, TypeVar
 from tkinter import ttk
 import tkinter as tk
 
 curve = tcurve.TCurve()
 
 error, position = curve.get_point(0.5)
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def timer(func: Callable[P, R]) -> Callable[P, R]:
+    @wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        start = time.perf_counter()
+        result = func(*args, **kwargs)
+        elapsed = time.perf_counter() - start
+        print(f"{func.__qualname__}: {elapsed * 1000:.3f} ms")
+        return result
+
+    return wrapper
 
 
 class CurvePlotter:
@@ -33,6 +50,7 @@ class CurvePlotter:
         self.curve.set_acceleration(a_max)
         self.curve.set_max_velocity(w_max)
         self.curve.set_delta_phi(dp)
+
     def update(self):
         times, position = self._get_data()
         _, velocity, acceleration = self._get_derivatives()
@@ -53,11 +71,14 @@ class CurvePlotter:
     def _get_times(self) -> np.ndarray[int, Any]:
         return np.linspace(0, self.curve.get_tmax(), self._points_count)
 
+    @timer
     def _get_data(self) -> Tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
         times = self._get_times()
         return times, np.array([self.curve.get_point(ti)[1] for ti in times])
-    
-    def _get_derivatives(self) -> Tuple[np.ndarray[Any, Any], np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+
+    def _get_derivatives(
+        self,
+    ) -> Tuple[np.ndarray[Any, Any], np.ndarray[Any, Any], np.ndarray[Any, Any]]:
         times, data = self._get_data()
         dt = np.diff(times, prepend=times[0])
         derivative = np.gradient(data[:], times)
