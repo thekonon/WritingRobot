@@ -18,8 +18,19 @@ motor:
   gear_ratio: 3        # motor revolutions per arm revolution - TODO: measure the real value
   # Angle 0 = arm along +X axis. No homing yet.
 
+connection:
+  link: can            # link selected at start: can | serial | rtt (switch in the Connection card)
+
 can:
   interface: socketcan
   channel: can0
   bitrate: 125000
   relative: false      # Set_motors carries absolute target steps (true = relative delta)
+
+serial:                # UART straight to the STM32: USART2, PA2 = TX, PA3 = RX, via a 3.3 V USB-UART adapter
+  port: COM3           # Windows: COMx (Device Manager), Linux: /dev/ttyUSB0
+  baudrate: 115200
+
+rtt:                   # over the ST-Link; start the server first: openocd -f openocd.cfg -f rtt_server.cfg
+  host: 127.0.0.1
+  port: 9090

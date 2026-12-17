@@ -1,14 +1,91 @@
-"""CanMotorLink: the real MotorLink, tested on python-can's virtual bus."""
+"""The real MotorLinks: CAN on python-can's virtual bus, UART on pyserial's loop://,
+RTT on a local TCP socket standing in for OpenOCD."""
 
+import builtins
 import math
+import socket
 from types import SimpleNamespace
 
 import can
 import pytest
 
 from src.communication import can_handler
-from src.config import CanConfig
-from src.gui.motor_link import CanMotorLink
+from src.communication import stream_protocol as sp
+from src.config import CanConfig, MotorConfig, RttConfig, SerialConfig
+from src.gui.motor_link import CanMotorLink, RttMotorLink, SerialMotorLink, StreamMotorLink
+
+MOTOR = MotorConfig(steps_per_rev=200, microstepping=16, gear_ratio=3)  # 9600 steps per arm turn
+
+
+def test_serial_link_sends_set_motors_frames():
+    link = SerialMotorLink(SerialConfig(port="loop://", baudrate=115200), MOTOR)
+    assert link.description == "UART · loop:// · 115200 Bd"
+    link.open()
+    try:
+        assert link.is_connected
+        link.send_motor_angles(math.pi / 2, -math.pi)
+        echoed = link._transport.read(64)  # loop:// hands back what was written
+    finally:
+        link.close()
+    assert not link.is_connected
+    (frame,) = sp.FrameDecoder().feed(echoed)
+    assert frame.msg_id == sp.ID_SET_MOTORS
+    assert frame.payload == sp.set_motors_payload(2400, -4800)
+
+
+def test_serial_link_bad_port():
+    with pytest.raises(ConnectionError, match="Could not open COM_DOES_NOT_EXIST"):
+        SerialMotorLink(SerialConfig(port="COM_DOES_NOT_EXIST"), MOTOR).open()
+
+
+def test_serial_link_without_pyserial(monkeypatch):
+    real_import = builtins.__import__
+
+    def no_serial(name, *args, **kwargs):
+        if name == "serial":
+            raise ImportError("no pyserial")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_serial)
+    with pytest.raises(ConnectionError, match="pyserial"):
+        SerialMotorLink(SerialConfig(), MOTOR).open()
+
+
+def test_stream_link_send_needs_connection():
+    with pytest.raises(ConnectionError):
+        SerialMotorLink(SerialConfig(), MOTOR).send_motor_angles(0, 0)
+    SerialMotorLink(SerialConfig(), MOTOR).close()  # closing twice / unopened is harmless
+
+
+def test_stream_link_base_needs_a_transport():
+    base = StreamMotorLink(MOTOR)
+    with pytest.raises(NotImplementedError):
+        base.description
+    with pytest.raises(NotImplementedError):
+        base.open()
+
+
+def test_rtt_link_sends_over_tcp():
+    with socket.create_server(("127.0.0.1", 0)) as server:  # stands in for OpenOCD's RTT server
+        port = server.getsockname()[1]
+        link = RttMotorLink(RttConfig(host="127.0.0.1", port=port), MOTOR)
+        assert link.description == f"RTT · ST-Link · 127.0.0.1:{port}"
+        link.open()
+        connection, _ = server.accept()
+        with connection:
+            connection.settimeout(1)
+            link.send_motor_angles(0.0, 2 * math.pi)
+            received = connection.recv(64)
+            link.close()
+    (frame,) = sp.FrameDecoder().feed(received)
+    assert frame.payload == sp.set_motors_payload(0, 9600)
+
+
+def test_rtt_link_without_server_explains_what_to_do():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]  # a port that is free once the server closes
+    with pytest.raises(ConnectionError, match="rtt_server.cfg"):
+        RttMotorLink(RttConfig(port=port), MOTOR).open()
 
 
 def test_sends_both_motor_angles_over_the_bus():

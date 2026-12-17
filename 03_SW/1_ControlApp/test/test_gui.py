@@ -10,7 +10,7 @@ from PySide6.QtGui import QEnterEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from src.config import Config
+from src.config import Config, ConnectionConfig, SerialConfig
 from src.gui import app as app_module
 from src.gui import main_window
 from src.gui.app import create_main_window
@@ -29,6 +29,37 @@ def window(qapp, tmp_path):
     QTest.qWaitForWindowExposed(window)
     yield window
     window.close()
+
+
+def test_link_picker(qapp, tmp_path):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    config = Config(connection=ConnectionConfig(link="rtt"), serial=SerialConfig(port="loop://"))
+    window = create_main_window(config, settings)  # the real links, as in the app
+    sidebar = window.sidebar
+    try:
+        assert not sidebar.link_combo.isHidden()
+        assert [sidebar.link_combo.itemText(i) for i in range(3)] == ["CAN", "UART", "RTT (ST-Link)"]
+        assert sidebar.link_combo.currentText() == "RTT (ST-Link)"
+        assert "RTT" in sidebar.link_label.text()
+
+        sidebar.link_combo.setCurrentText("UART")
+        assert window.vm.link_name == "UART"
+        assert sidebar.link_label.text() == "UART · loop:// · 115200 Bd"
+
+        sidebar.connect_button.click()  # loop:// opens without hardware
+        assert window.vm.link_state is LinkState.CONNECTED
+        assert not sidebar.link_combo.isEnabled()
+        sidebar._on_link_selected("CAN")  # e.g. a programmatic change while connected
+        assert window.vm.link_name == "UART"
+        assert sidebar.link_combo.currentText() == "UART"
+        sidebar.connect_button.click()
+        assert sidebar.link_combo.isEnabled()
+    finally:
+        window.close()
+
+
+def test_single_link_hides_the_picker(window):
+    assert window.sidebar.link_combo.isHidden()
 
 
 def wait_until(condition, timeout_ms: int = 3000) -> None:

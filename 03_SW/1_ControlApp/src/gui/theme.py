@@ -154,6 +154,23 @@ def build_stylesheet(t: Theme) -> str:
     QDoubleSpinBox[invalid="true"] {{ border-color: {t.danger}; }}
     QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0px; border: none; }}
 
+    /* Drop-down (link picker) */
+    QComboBox {{
+        background: {t.surface_alt};
+        border: 1px solid {t.border};
+        border-radius: 8px;
+        padding: 5px 8px;
+    }}
+    QComboBox:hover, QComboBox:focus {{ border-color: {t.accent}; }}
+    QComboBox:disabled {{ color: {t.text_muted}; }}
+    QComboBox::drop-down {{ border: none; width: 18px; }}
+    QComboBox QAbstractItemView {{
+        background: {t.surface};
+        border: 1px solid {t.border};
+        selection-background-color: {t.accent};
+        outline: none;
+    }}
+
     /* Status bar */
     QStatusBar {{
         background: {t.background};

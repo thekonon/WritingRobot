@@ -10,6 +10,7 @@ import math
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
@@ -119,6 +120,17 @@ class Sidebar(QScrollArea):
         self.connect_button.clicked.connect(self._on_connect_clicked)
         status.addWidget(self.connect_button)
         card.body.addLayout(status)
+
+        # Link picker (CAN / UART / RTT); hidden when there is only one link
+        self.link_combo = QComboBox()
+        self.link_combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.link_combo.addItems(self.vm.link_names)
+        self.link_combo.setCurrentText(self.vm.link_name)
+        self.link_combo.setToolTip("How the app talks to the robot. Switch while disconnected.")
+        self.link_combo.setVisible(len(self.vm.link_names) > 1)
+        self.link_combo.currentTextChanged.connect(self._on_link_selected)
+        self.vm.linkChanged.connect(self._on_link_changed)
+        card.body.addWidget(self.link_combo)
 
         self.link_label = QLabel(self.vm.link.description)
         self.link_label.setObjectName("Mono")
@@ -329,6 +341,15 @@ class Sidebar(QScrollArea):
         self.connect_button.style().polish(self.connect_button)
         self.error_label.setVisible(state is LinkState.ERROR and bool(message))
         self.error_label.setText(message)
+        self.link_combo.setEnabled(not connected)
+
+    def _on_link_selected(self, name: str) -> None:
+        if not self.vm.select_link(name):
+            self.link_combo.setCurrentText(self.vm.link_name)  # refused: show the real one
+
+    def _on_link_changed(self, name: str) -> None:
+        self.link_combo.setCurrentText(name)
+        self.link_label.setText(self.vm.link.description)
 
     def _on_smoothing_changed(self, amount: float) -> None:
         value = round(amount * 100)

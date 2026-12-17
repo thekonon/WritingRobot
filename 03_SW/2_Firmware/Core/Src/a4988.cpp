@@ -3,21 +3,10 @@
  * @brief   STEP/DIR control of one A4988 stepper driver (see a4988.h).
  */
 #include "a4988.h"
+#include "irq_lock.h"
 
 namespace
 {
-
-/* Short critical section for counters shared with the timer interrupt. */
-class IrqLock
-{
-public:
-	IrqLock() : m_primask(__get_PRIMASK()) { __disable_irq(); }
-	~IrqLock() { __set_PRIMASK(m_primask); }
-	IrqLock(const IrqLock &) = delete;
-	IrqLock &operator=(const IrqLock &) = delete;
-private:
-	uint32_t m_primask;
-};
 
 /* BSRR writes are atomic, so the interrupt and the main loop can share a port. */
 inline void pinHigh(GPIO_TypeDef *port, uint16_t pin) { port->BSRR = pin; }

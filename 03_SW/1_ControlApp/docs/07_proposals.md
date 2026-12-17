@@ -37,8 +37,9 @@ Bug IDs (B-xx) refer to [06_current_state.md](06_current_state.md).
 - **Effort:** M
 - **Progress (2026-12-17, on request):** CAN layer done: `Core/Inc|Src/can_protocol.*` (CSV
   messages, Intel byte order) and `can_comm.*` (filter IDs 10/15/50, `HAL_CAN_Start`, RX
-  interrupt, `Req_mcu` replies). **Still open:** feeding `Set_motors` targets into the TCurve
-  stepping (`can_comm::takeSetMotors` is ready, nothing calls it yet).
+  interrupt, `Req_mcu` replies); since P-19 the handling lives in `robot_comm`, shared with UART
+  and RTT. **Still open:** feeding `Set_motors` targets into the stepping
+  (`robot_comm::takeSetMotors` is ready, nothing calls it yet; the `A4988` class can do the steps).
 - **Your notes:**
 
 ### P-14 Fix CAN IDs in `01_Doc/TECHNICAL_DOCS.md`

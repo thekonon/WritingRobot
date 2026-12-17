@@ -176,6 +176,17 @@ open items live in [07_proposals.md](07_proposals.md).
   drives the robot through the same ViewModel and CAN path as a live drag. See
   [08 §10](08_gui_architecture.md#10-record--replay-one-more-input-source-recordingpy).
 
+### P-19 UART and RTT links that bypass CAN
+- **Status:** `done`
+- **Requested by:** you (2026-12-17): talk to the STM32 directly over UART, with an option in the
+  app; you chose **both** UART (USART2 + USB adapter) and RTT (over the ST-Link's SWD pins).
+- **What:** One stream frame around the unchanged CSV payloads, used by both links. App: link
+  picker, `SerialMotorLink`, `RttMotorLink`, `MotorUnits`. Firmware: `robot_comm` shared by all
+  links, `StreamComm` + `Uart2` + `Rtt`, `rtt_server.cfg`.
+- **Result:** Done 2026-12-17. See [04](04_communication.md#uart-and-rtt-links-bypassing-can).
+  201 tests, 100 % coverage; firmware frame bytes pinned in `test_stream_protocol.py`. Not yet
+  tried on hardware.
+
 ---
 
 ## Answered questions

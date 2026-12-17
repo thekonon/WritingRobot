@@ -57,12 +57,43 @@ class CanConfig:
     relative: bool = False
 
 
+LINK_TYPES: tuple[str, ...] = ("can", "serial", "rtt")
+
+
+@dataclass(frozen=True)
+class ConnectionConfig:
+    link: str = "can"  # link selected at start: can | serial | rtt
+
+    def __post_init__(self) -> None:
+        if self.link not in LINK_TYPES:
+            raise ValueError(f"connection.link must be one of {LINK_TYPES}, got {self.link!r}")
+
+
+@dataclass(frozen=True)
+class SerialConfig:
+    """UART straight to the STM32 (USART2, PA2/PA3) through a USB-UART adapter."""
+
+    port: str = "COM3"
+    baudrate: int = 115200
+
+
+@dataclass(frozen=True)
+class RttConfig:
+    """RTT over the ST-Link, served by OpenOCD (rtt_server.cfg in the firmware folder)."""
+
+    host: str = "127.0.0.1"
+    port: int = 9090
+
+
 @dataclass(frozen=True)
 class Config:
     app: AppConfig = field(default_factory=AppConfig)
     robot: RobotConfig = field(default_factory=RobotConfig)
     motor: MotorConfig = field(default_factory=MotorConfig)
+    connection: ConnectionConfig = field(default_factory=ConnectionConfig)
     can: CanConfig = field(default_factory=CanConfig)
+    serial: SerialConfig = field(default_factory=SerialConfig)
+    rtt: RttConfig = field(default_factory=RttConfig)
 
 
 def _build_section(section_cls: type, name: str, values: Any) -> Any:
@@ -91,5 +122,13 @@ def load_config(path: Path | str | None = None) -> Config:
     unknown = set(data) - set(sections)
     if unknown:
         raise ValueError(f"Unknown config section(s): {sorted(unknown)}")
-    section_types = {"app": AppConfig, "robot": RobotConfig, "motor": MotorConfig, "can": CanConfig}
+    section_types = {
+        "app": AppConfig,
+        "robot": RobotConfig,
+        "motor": MotorConfig,
+        "connection": ConnectionConfig,
+        "can": CanConfig,
+        "serial": SerialConfig,
+        "rtt": RttConfig,
+    }
     return Config(**{name: _build_section(section_types[name], name, data.get(name)) for name in sections})

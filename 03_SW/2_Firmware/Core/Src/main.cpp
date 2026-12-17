@@ -22,6 +22,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "can_comm.h"
+#include "rtt.h"
+#include "stream_comm.h"
+#include "uart2.h"
 #include <a4988.h>
 /* USER CODE END Includes */
 
@@ -51,6 +54,12 @@ TIM_HandleTypeDef htim3;
 
 A4988 motorLeft(STEP_1_GPIO_Port, STEP_1_Pin, DIR_1_GPIO_Port, DIR_1_Pin);
 A4988 motorRight(STEP_2_GPIO_Port, STEP_2_Pin, DIR_2_GPIO_Port, DIR_2_Pin);
+
+// Links to the ControlApp that bypass CAN; all of them feed robot_comm
+Uart2 uart2;                  // USART2: PA2 = TX, PA3 = RX, 115200 8N1
+Rtt rtt;                      // over the ST-Link, see rtt_server.cfg
+StreamComm uartLink(uart2);
+StreamComm rttLink(rtt);
 
 /* USER CODE END PV */
 
@@ -106,7 +115,7 @@ int main(void)
 	HAL_Init();
 
 	/* USER CODE BEGIN Init */
-
+	rtt.init();   // early, so OpenOCD finds the RTT block right after reset
 	/* USER CODE END Init */
 
 	/* Configure the system clock */
@@ -128,6 +137,7 @@ int main(void)
 	/* USER CODE BEGIN 2 */
 	// CAN link to the ControlApp. Fails without a connected bus; the rest keeps running.
 	can_comm::init(&hcan);
+	uart2.init();
 
 	// Enable interrupts
 	HAL_TIM_Base_Start_IT(&htim2);
@@ -159,16 +169,23 @@ int main(void)
 	/* Infinite loop */
 	/* USER CODE BEGIN WHILE */
 	uint32_t new_period = 200 - 1;   // 200 µs
+	uint32_t lastBlink = HAL_GetTick();
 	while (1)
 	{
 		/* USER CODE END WHILE */
 
 		/* USER CODE BEGIN 3 */
 		can_comm::process();
+		uartLink.process();
+		rttLink.process();
 
-		HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-		HAL_Delay(1000);
-		motorLeft.sendSteps(100);
+		// Once a second, without blocking: the links above must be polled often
+		if (HAL_GetTick() - lastBlink >= 1000)
+		{
+			lastBlink += 1000;
+			HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+			motorLeft.sendSteps(100);
+		}
 	}
 	/* USER CODE END 3 */
 }

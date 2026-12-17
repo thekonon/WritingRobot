@@ -35,6 +35,8 @@ def test_partial_override(tmp_path):
         "- just\n- a list\n",  # top level not a mapping
         "app:\n  theme: blue\n",  # unknown theme
         "robot:\n  initial_position: [1, 2, 3]\n",  # position needs x and y
+        "connection:\n  link: usb\n",  # unknown link type
+        "serial:\n  baud: 9600\n",  # typo in key
     ],
 )
 def test_invalid_config_raises(tmp_path, text):
@@ -48,6 +50,9 @@ def test_repository_config_loads():
     config = load_config(DEFAULT_CONFIG_PATH)
     assert config.motor.gear_ratio == 3
     assert config.can.relative is False
+    assert config.connection.link == "can"
+    assert config.serial.baudrate == 115200
+    assert config.rtt.port == 9090
 
 
 def test_config_is_frozen():

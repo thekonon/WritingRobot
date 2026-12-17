@@ -7,10 +7,12 @@ code depends on an abstraction, not on python-can.
 """
 
 import math
-from typing import Protocol
+import socket
+from typing import Any, Protocol
 
-from ..communication import CANCommunicationHandler, Calculations
-from ..config import CanConfig
+from ..communication import CANCommunicationHandler, Calculations, MotorUnits
+from ..communication import stream_protocol as sp
+from ..config import CanConfig, MotorConfig, RttConfig, SerialConfig
 
 
 class MotorLink(Protocol):
@@ -72,3 +74,105 @@ class CanMotorLink:
         frame.set_data(Calculations.map_to_data(math.degrees(angle_1)), motor=0)
         frame.set_data(Calculations.map_to_data(math.degrees(angle_2)), motor=1)
         self._handler.send_data("MotorDataFrame")
+
+
+class StreamMotorLink:
+    """MotorLink over a byte stream to the STM32, bypassing CAN.
+
+    Sends the MotorCAN.csv ``Set_motors`` message (absolute steps) wrapped in a
+    stream frame (see communication/stream_protocol.py). Subclasses only open and
+    close the transport.
+    """
+
+    def __init__(self, motor: MotorConfig) -> None:
+        self.units = MotorUnits(motor)
+        self._transport: Any = None  # anything with write(bytes) and close()
+
+    @property
+    def description(self) -> str:
+        raise NotImplementedError
+
+    @property
+    def is_connected(self) -> bool:
+        return self._transport is not None
+
+    def open(self) -> None:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        transport, self._transport = self._transport, None
+        if transport is not None:
+            transport.close()
+
+    def send_motor_angles(self, angle_1: float, angle_2: float) -> None:
+        if self._transport is None:
+            raise ConnectionError("not connected")
+        payload = sp.set_motors_payload(self.units.angle_to_steps(angle_1), self.units.angle_to_steps(angle_2))
+        self._write(sp.encode_frame(sp.ID_SET_MOTORS, payload))
+
+    def _write(self, frame: bytes) -> None:
+        self._transport.write(frame)
+
+
+class SerialMotorLink(StreamMotorLink):
+    """UART straight to the STM32 (USART2) through a USB-UART adapter."""
+
+    def __init__(self, config: SerialConfig, motor: MotorConfig) -> None:
+        super().__init__(motor)
+        self.config = config
+
+    @property
+    def description(self) -> str:
+        return f"UART · {self.config.port} · {self.config.baudrate} Bd"
+
+    def open(self) -> None:
+        try:
+            import serial  # pyserial; imported here so CAN/RTT work without it
+        except ImportError as ex:
+            raise ConnectionError("The serial link needs pyserial: pip install -r requirements.txt") from ex
+        try:
+            # serial_for_url: a normal port name, or a pyserial URL such as loop:// (tests)
+            self._transport = serial.serial_for_url(
+                self.config.port, baudrate=self.config.baudrate, timeout=0, write_timeout=0.5
+            )
+        except (serial.SerialException, ValueError) as ex:
+            raise ConnectionError(
+                f"Could not open {self.config.port}: {ex}. Check the adapter's port in config.yaml → serial."
+            ) from ex
+
+
+class _SocketWriter:
+    """Gives a socket the write()/close() of a serial port."""
+
+    def __init__(self, sock: socket.socket) -> None:
+        self.sock = sock
+
+    def write(self, data: bytes) -> None:
+        self.sock.sendall(data)
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+class RttMotorLink(StreamMotorLink):
+    """RTT over the ST-Link: OpenOCD serves the firmware's RTT channel 0 on a TCP port."""
+
+    def __init__(self, config: RttConfig, motor: MotorConfig) -> None:
+        super().__init__(motor)
+        self.config = config
+
+    @property
+    def description(self) -> str:
+        return f"RTT · ST-Link · {self.config.host}:{self.config.port}"
+
+    def open(self) -> None:
+        try:
+            sock = socket.create_connection((self.config.host, self.config.port), timeout=2)
+        except OSError as ex:
+            raise ConnectionError(
+                f"No RTT server at {self.config.host}:{self.config.port} ({ex}). Start it in the firmware "
+                "folder: openocd -f openocd.cfg -f rtt_server.cfg"
+            ) from ex
+        sock.settimeout(1)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # small frames, send at once
+        self._transport = _SocketWriter(sock)

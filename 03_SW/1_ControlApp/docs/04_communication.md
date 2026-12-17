@@ -1,16 +1,18 @@
-# 04 – Communication (CAN)
+# 04 – Communication (CAN, UART, RTT)
 
 ## Status at a glance
 
 | Layer | State |
 |-------|-------|
-| Protocol definition | `src/datamatrix/MotorCAN.csv`: validated by the generator. `Value Range` = **maximum value** (Q5). Byte order and signedness still undefined. |
-| App-side sender | GUI **Connect** → `CanMotorLink` (`src/gui/motor_link.py`) → `src/communication/can_handler.py`. Sends both motor angles at most every 20 ms (newest wins). The format is **interim**: ID 0 and degrees, not the CSV protocol. |
-| Firmware receiver | **CAN layer ready** (`2_Firmware/Core/Src/can_comm.cpp`, `can_protocol.cpp`): receives `Set_motors`, `Set_stepps`, `Req_mcu` and answers with `Config_*`. Targets don't move the motors yet (rest of P-13). Ignores the interim ID 0. |
+| Protocol definition | `src/datamatrix/MotorCAN.csv`: validated by the generator. `Value Range` = **maximum value** (Q5). Byte order: Intel (firmware assumption, see below). |
+| Links | Picked in the **Connection** card: **CAN**, **UART** or **RTT (ST-Link)**; start value `config.yaml → connection.link`. Each sends both motor angles at most every 20 ms (newest wins). |
+| App → CAN | `CanMotorLink` → `src/communication/can_handler.py`. Still the **interim** format: ID 0 and degrees (P-05). |
+| App → UART / RTT | `SerialMotorLink` / `RttMotorLink` (`src/gui/motor_link.py`): the CSV `Set_motors` (ID 10) with **absolute steps** (`MotorUnits`), wrapped in a [stream frame](#uart-and-rtt-links-bypassing-can) (P-19). |
+| Firmware | `robot_comm` handles the CSV messages for all links: `can_comm` (CAN RX/TX), `StreamComm` over `Uart2` and `Rtt`. Receives `Set_motors`, `Set_stepps`, `Req_mcu` and answers with `Config_*`. Targets don't move the motors yet (rest of P-13). Ignores the interim ID 0. |
 
-So the GUI already streams angles, but the robot can't understand them yet: the firmware speaks
-the CSV protocol, the app still sends the interim format. Next: P-05 (CSV protocol, steps) and the
-rest of P-13 (targets → stepping).
+So over **UART or RTT** the app and the firmware already speak the same protocol; over CAN the app
+still sends the interim format. Next: P-05 (CAN on the CSV protocol, RX of `Config_*` replies) and
+the rest of P-13 (targets → stepping).
 
 ## Physical / link settings
 
@@ -18,6 +20,34 @@ rest of P-13 (targets → stepping).
 - STM32: 72 MHz SYSCLK, APB1 36 MHz, prescaler 16, 1+15+2 tq. That also gives **125 kbit/s** ✔.
 - Standard 11-bit IDs.
 - App settings: `config.yaml → can` (`interface`, `channel`, `bitrate`, `relative`).
+
+## UART and RTT links (bypassing CAN)
+
+Both carry the **same messages and payloads** as CAN. A byte stream has no frames of its own,
+so each message gets a small wrapper (`src/communication/stream_protocol.py` ↔ firmware
+`Core/Src/stream_frame.cpp`):
+
+| Byte | Content |
+|------|---------|
+| 0 | `0xA5` start of frame |
+| 1–2 | CAN ID, little-endian (10 = `Set_motors`) |
+| 3 | DLC, 0–8 |
+| 4… | payload, exactly the CAN payload |
+| last | CRC-8 (poly 0x07, init 0) over bytes 1 … 3+DLC |
+
+Example, `Set_motors` 1000 / −200 steps: `A5 0A 00 08 E8 03 00 00 38 FF FF FF E2`. The parser
+skips bytes until a start byte and drops frames with a bad length or CRC.
+
+| Link | Hardware | App setting | How to start |
+|------|----------|-------------|--------------|
+| **UART** | USART2 of the Blue Pill: **A2 = TX, A3 = RX**, 115200 8N1. A 3.3 V USB-UART adapter (CP2102/CH340/FTDI): adapter RX ← A2, adapter TX → A3, GND–GND. Not wired on the PCB: solder or clip to the Blue Pill pins. | `serial.port` (`COM3`, `/dev/ttyUSB0`), `serial.baudrate` | pick **UART**, Connect |
+| **RTT** | The ST-Link on the 4-pin SWD header, no extra wires. OpenOCD reads/writes the firmware's RTT buffers in RAM while it runs. | `rtt.host`, `rtt.port` (9090) | in `2_Firmware`: `openocd -f openocd.cfg -f rtt_server.cfg`, then pick **RTT**, Connect |
+
+Notes:
+- Only one program can use the ST-Link: stop any debug session before starting the RTT server.
+- The board's `J6 TX/RX` header is **not** a UART: it carries the CAN controller pins PA12/PA11.
+  USART1 (PA9/PA10) is not usable either, because PA10 drives `ENABLE_STEPPERS`.
+- The app only sends for now; reading the `Config_*` replies is part of P-05.
 
 ## Message matrix (`MotorCAN.csv`)
 

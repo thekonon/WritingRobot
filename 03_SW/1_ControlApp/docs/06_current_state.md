@@ -5,13 +5,13 @@
 The app is a **polished control GUI** for the five-bar robot:
 - **Canvas:** a zoomable canvas with the exact reachable area, drag-to-move with sliding at the edges, and an ink trail.
 - **Controls:** motor dials, exact X/Y and angle inputs, and dark and light themes.
-- **Connection:** a working Connect button that streams motor angles at ≤ 50 Hz.
+- **Connection:** a working Connect button that streams motor angles at ≤ 50 Hz over CAN, UART or RTT (ST-Link).
 - **Motion:** drag smoothing, and recording / replaying / saving pen motion (replay drives the robot like a live drag).
 - **Structure:** MVVM, covered by headless GUI tests.
 
-What is still missing before it can drive the real robot is the **protocol**. It currently sends
-the interim format (ID 0, degrees) instead of `Set_motors` steps (P-05). The firmware now
-receives the CSV protocol, but doesn't drive the motors from it yet (rest of P-13).
+Over **UART and RTT** the app already sends `Set_motors` steps that the firmware decodes (P-19).
+Over CAN it still sends the interim format (ID 0, degrees, P-05). The firmware doesn't drive the
+motors from received targets yet (rest of P-13).
 
 | Area | Maturity |
 |------|----------|
@@ -22,10 +22,11 @@ receives the CSV protocol, but doesn't drive the motors from it yet (rest of P-1
 | Motion | ✅ exponential drag smoothing, record/replay with speed and loop, JSON takes |
 | Theming | ✅ dark/light design tokens, remembered between sessions |
 | CAN communication | 🟡 Connect/Disconnect and throttled sending work (virtual bus tested), but the format is interim (P-05) |
-| Protocol definition | 🟡 CSV validated with max-value semantics (Q5); byte order and signedness still undefined |
-| Firmware side | 🟡 CAN RX/TX of the CSV protocol works (host-tested encoding); targets not yet fed to the stepping (P-13) |
+| UART / RTT links | 🟡 CSV `Set_motors` in steps, link picker; tested on loop:// and a local socket, not yet on hardware (P-19) |
+| Protocol definition | 🟡 CSV validated with max-value semantics (Q5); Intel byte order assumed on both sides, not yet in the CSV |
+| Firmware side | 🟡 CAN, UART and RTT receive the CSV protocol (host-tested); targets not yet fed to the stepping (P-13) |
 | Config | ✅ `config.yaml` → `src/config.py`; UI preferences in QSettings |
-| Packaging / tooling | ✅ UTF-8 runtime/dev requirements, pytest config; runtime deps down to 3 packages |
+| Packaging / tooling | ✅ UTF-8 runtime/dev requirements, pytest config; 4 runtime deps (pyserial added for UART) |
 
 ## Bugs
 

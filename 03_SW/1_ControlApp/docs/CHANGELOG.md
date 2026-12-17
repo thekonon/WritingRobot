@@ -3,6 +3,21 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – UART and RTT links (P-19)
+
+- **App:** link picker in the Connection card (CAN / UART / RTT (ST-Link)), start value
+  `connection.link`. New `SerialMotorLink` (pyserial, `serial` section) and `RttMotorLink`
+  (TCP to OpenOCD, `rtt` section) send the CSV `Set_motors` in absolute steps via the new
+  `stream_protocol.py` frames and `MotorUnits`. `RobotViewModel.select_link()` + `linkChanged`.
+  `pyserial==3.5` added to `requirements.txt`.
+- **Firmware:** message handling moved from `can_comm` into the shared `robot_comm`; new
+  `stream_frame`, `StreamComm`, `Uart2` (USART2 PA2/PA3, register level, IRQ-driven) and `Rtt`
+  (SEGGER-compatible control block) + `rtt_server.cfg`. Main loop no longer blocks in `HAL_Delay`
+  (the links are polled); the 1 s LED/test-step cadence is unchanged. 15.2 KB flash, 3.4 KB RAM.
+- **Tests:** 201 passed, 100 % coverage. `test_stream_protocol.py` pins the frames to bytes
+  produced by the firmware code; firmware stream path host-tested (resync, replies, back-pressure).
+- **Not yet:** tried on hardware; app-side reading of `Config_*` replies (P-05).
+
 ## 2026-12-17 – Firmware CAN layer (part of P-13)
 
 - **Firmware (`03_SW/2_Firmware`):** new `can_protocol.h/.cpp` (encode/decode of all

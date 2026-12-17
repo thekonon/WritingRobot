@@ -24,7 +24,7 @@
 │   ├── gui/                    VIEWMODEL + VIEWS – see 08_gui_architecture.md
 │   │   ├── app.py              composition root: create_main_window(), run()
 │   │   ├── view_model.py       RobotViewModel (state, signals, clamping, ink, CAN throttle), Pose, LinkState
-│   │   ├── motor_link.py       MotorLink interface + CanMotorLink (interim CAN format)
+│   │   ├── motor_link.py       MotorLink interface + CanMotorLink (interim CAN) + SerialMotorLink / RttMotorLink
 │   │   ├── main_window.py      MainWindow: canvas + sidebar + status bar, shortcuts, theme
 │   │   ├── sidebar.py          Sidebar: Connection / Pen position / Motors / Motion / Drawing cards
 │   │   ├── smoothing.py        PenSmoother: frame-rate-independent exponential drag smoothing
@@ -39,7 +39,9 @@
 │   │       └── basic.py        Card, ToggleSwitch, StatusDot
 │   ├── communication/
 │   │   ├── can_handler.py      CANCommunicationHandler + MotorDataFrame (interim)
-│   │   └── encoding.py         Calculations: angle [deg] → 4 CAN bytes (interim)
+│   │   ├── encoding.py         Calculations: angle [deg] → 4 CAN bytes (interim)
+│   │   ├── stream_protocol.py  stream frames for UART/RTT (SOF, ID, DLC, payload, CRC-8), CSV payloads
+│   │   └── motor_units.py      MotorUnits: arm angle [rad] ↔ absolute steps (config.motor)
 │   └── datamatrix/
 │       ├── MotorCAN.csv        CAN message matrix (single source of truth for the protocol)
 │       ├── create_c_file.py    CSV → data.c generator with validation (run as a script)
@@ -52,7 +54,8 @@
     ├── test_circle.py          Circle intersection
     ├── test_config.py          config.yaml loading and validation
     ├── test_can_handler.py     frame layout, sending over python-can's virtual bus, socketcan setup (faked)
-    ├── test_motor_link.py      CanMotorLink on the virtual bus, error messages
+    ├── test_motor_link.py      CAN on the virtual bus, UART on loop://, RTT on a local socket, error messages
+    ├── test_stream_protocol.py stream frames pinned to bytes produced by the firmware code, MotorUnits
     ├── test_encoding.py        angle → byte encoders
     ├── test_datamatrix.py      CSV validation, data.c up to date
     ├── test_view_transform.py  camera math

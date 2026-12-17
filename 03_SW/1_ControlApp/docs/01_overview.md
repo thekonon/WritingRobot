@@ -8,8 +8,9 @@ The ControlApp is a desktop GUI, written in **Python 3.12 + PySide6 (Qt 6)**. It
    millimetres, with the exact reachable area shaded.
 2. Lets you move the pen by dragging it, typing X/Y, nudging with the arrow keys, or
    turning the two motor dials. Inverse and forward kinematics keep everything in sync.
-3. Sends the motor angles over CAN when connected, at most 50 frames/s. For now this uses the
-   **interim** format (ID 0, degrees). P-05 replaces it with the `MotorCAN.csv` protocol.
+3. Sends the motor angles when connected, at most 50 frames/s, over **CAN**, **UART** or **RTT
+   (ST-Link)**. UART and RTT already use the `MotorCAN.csv` protocol (absolute steps); CAN still
+   uses the **interim** format (ID 0, degrees) until P-05. See [04](04_communication.md).
 
 ## System context
 
@@ -29,7 +30,7 @@ flowchart LR
 
 | Piece | Where | Relevance to the app |
 |-------|-------|----------------------|
-| Firmware | `03_SW/2_Firmware` | Initializes CAN at 125 kbit/s (72 MHz / APB1 36 MHz, prescaler 16, 18 tq). It does **not** start CAN or receive messages yet (no `HAL_CAN_Start`/RX handling). Today it only runs a T-curve stepping demo. |
+| Firmware | `03_SW/2_Firmware` | CAN at 125 kbit/s, plus UART (USART2) and RTT links that bypass CAN; all decode the `MotorCAN.csv` messages and answer `Req_mcu`. Received targets don't drive the motors yet (P-13). |
 | T-curve lib | `03_SW/3_TCurveLib` | Motion profile generator used on the MCU. The plan is to send fewer points and let it smooth the motion (Q4). |
 | Repo-level tech docs | `01_Doc/TECHNICAL_DOCS.md` | Generated earlier. Its CAN section has wrong hex IDs (see [04_communication.md](04_communication.md#known-discrepancies), P-14). |
 
@@ -39,7 +40,7 @@ flowchart LR
 # from 03_SW/1_ControlApp
 python -m venv .venv
 .venv\Scripts\activate              # Linux: source .venv/bin/activate
-pip install -r requirements.txt     # runtime: PySide6, python-can, PyYAML (also on the Raspberry Pi)
+pip install -r requirements.txt     # runtime: PySide6, python-can, PyYAML, pyserial (also on the Raspberry Pi)
 pip install -r requirements-dev.txt # + pytest, black, flake8, mypy
 python main.py
 ```
@@ -54,8 +55,11 @@ value stops the app with a clear `ValueError`, so typos are caught.
 |---------|------|---------|
 | `app` | `title`, `width`, `height`, `theme` (`dark`/`light`) | main window. These are first-start defaults: the last theme and window geometry are remembered (QSettings). |
 | `robot` | `lengths` (l1..l5 mm), `initial_position` (mm) | `Robot` |
-| `motor` | `steps_per_rev` (200), `microstepping` (16), `gear_ratio` (**3, placeholder: measure it**) | nothing yet (P-05 angle ↔ step conversion) |
+| `motor` | `steps_per_rev` (200), `microstepping` (16), `gear_ratio` (**3, placeholder: measure it**) | `MotorUnits` angle ↔ steps for the UART/RTT links (9600 steps per arm turn) |
+| `connection` | `link`: `can` \| `serial` \| `rtt` | link selected at start; switch it in the Connection card |
 | `can` | `interface`, `channel`, `bitrate`, `relative` (false = absolute steps) | `CanMotorLink` → `CANCommunicationHandler` (`relative` is reserved for P-05). Use `interface: virtual` to try Connect on Windows. |
+| `serial` | `port` (`COM3`), `baudrate` (115200) | `SerialMotorLink` (USB-UART adapter on USART2) |
+| `rtt` | `host` (127.0.0.1), `port` (9090) | `RttMotorLink` (OpenOCD's RTT server) |
 
 Angle 0 of each motor means its arm points along the +X axis. There is no homing yet.
 

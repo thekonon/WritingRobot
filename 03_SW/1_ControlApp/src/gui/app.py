@@ -8,10 +8,22 @@ from PySide6.QtWidgets import QApplication
 from ..config import Config
 from ..mechanics.robot import Robot
 from .main_window import MainWindow
-from .motor_link import CanMotorLink, MotorLink
+from .motor_link import CanMotorLink, MotorLink, RttMotorLink, SerialMotorLink
 from .recording import MotionRecorder
 from .smoothing import PenSmoother
 from .view_model import RobotViewModel
+
+# Names shown in the Connection card, by config.connection.link
+LINK_NAMES: dict[str, str] = {"can": "CAN", "serial": "UART", "rtt": "RTT (ST-Link)"}
+
+
+def create_links(config: Config) -> dict[str, MotorLink]:
+    """Every link the user can pick from, by display name."""
+    return {
+        LINK_NAMES["can"]: CanMotorLink(config.can),
+        LINK_NAMES["serial"]: SerialMotorLink(config.serial, config.motor),
+        LINK_NAMES["rtt"]: RttMotorLink(config.rtt, config.motor),
+    }
 
 
 def create_main_window(
@@ -21,7 +33,11 @@ def create_main_window(
 ) -> MainWindow:
     """Build the full GUI. Tests pass their own settings file and a fake link."""
     robot = Robot(config.robot)
-    view_model = RobotViewModel(robot, link or CanMotorLink(config.can))
+    if link is not None:
+        view_model = RobotViewModel(robot, link)
+    else:
+        links = create_links(config)
+        view_model = RobotViewModel(robot, links[LINK_NAMES[config.connection.link]], links=links)
     smoother = PenSmoother(view_model)
     recorder = MotionRecorder(view_model)
     window = MainWindow(

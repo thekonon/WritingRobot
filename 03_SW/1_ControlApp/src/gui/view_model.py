@@ -13,6 +13,7 @@ in one direction only:
 
 import logging
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 
@@ -50,12 +51,25 @@ class RobotViewModel(QObject):
     trailCleared = Signal()
     inkChanged = Signal(bool)
     linkStateChanged = Signal(object, str)  # LinkState, message
+    linkChanged = Signal(str)  # name of the newly selected link
 
-    def __init__(self, robot: Robot, link: MotorLink, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        robot: Robot,
+        link: MotorLink,
+        parent: QObject | None = None,
+        links: Mapping[str, MotorLink] | None = None,
+    ) -> None:
+        """``links``: all links the user can pick from, by name; ``link`` must be one of them."""
         super().__init__(parent)
         self.logger: logging.Logger = get_logger()
         self.robot = robot
         self.link = link
+        self._links: dict[str, MotorLink] = dict(links) if links else {link.description: link}
+        names = [name for name, candidate in self._links.items() if candidate is link]
+        if not names:
+            raise ValueError("link must be one of links")
+        self._link_name: str = names[0]
         self._pose: Pose = self._snapshot()
         self._target: Point | None = None
         self._trail: list[Point] = []
@@ -89,6 +103,14 @@ class RobotViewModel(QObject):
     @property
     def link_state(self) -> LinkState:
         return self._link_state
+
+    @property
+    def link_names(self) -> list[str]:
+        return list(self._links)
+
+    @property
+    def link_name(self) -> str:
+        return self._link_name
 
     def is_reachable(self, point: Point) -> bool:
         try:
@@ -169,6 +191,21 @@ class RobotViewModel(QObject):
             self.link.close()
         finally:
             self._set_link_state(LinkState.DISCONNECTED, "")
+
+    def select_link(self, name: str) -> bool:
+        """Switch to another link (CAN, UART, RTT). Refused while connected."""
+        if name not in self._links:
+            raise KeyError(f"unknown link {name!r}")
+        if self._link_state is LinkState.CONNECTED:
+            return False
+        if name == self._link_name:
+            return True
+        if self._link_state is LinkState.ERROR:
+            self.disconnect_link()  # a send error can leave the old link open; also clears the error
+        self.link = self._links[name]
+        self._link_name = name
+        self.linkChanged.emit(name)
+        return True
 
     # ------------------------------------------------------------- internals
     def _snapshot(self) -> Pose:

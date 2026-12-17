@@ -149,6 +149,56 @@ def test_send_error_is_reported(vm):
     assert states[-1] == (LinkState.ERROR, "Sending failed: bus off")
 
 
+def two_link_vm():
+    first, second = FakeLink(), FakeLink()
+    vm = RobotViewModel(Robot(), first, links={"CAN": first, "UART": second})
+    return vm, first, second
+
+
+def test_single_link_is_listed_by_description(vm):
+    assert vm.link_names == ["fake"]
+    assert vm.link_name == "fake"
+
+
+def test_link_must_be_one_of_links(qapp):
+    with pytest.raises(ValueError):
+        RobotViewModel(Robot(), FakeLink(), links={"CAN": FakeLink()})
+
+
+def test_select_link_switches_while_disconnected(qapp):
+    vm, first, second = two_link_vm()
+    changed = collect(vm.linkChanged)
+    assert vm.link_names == ["CAN", "UART"]
+    assert vm.select_link("UART")
+    assert vm.link is second and vm.link_name == "UART" and changed == ["UART"]
+    assert vm.select_link("UART") and changed == ["UART"]  # same link: no signal
+    vm.connect_link()
+    assert second.sent and not first.sent
+
+
+def test_select_link_refused_while_connected(qapp):
+    vm, first, _ = two_link_vm()
+    vm.connect_link()
+    assert not vm.select_link("UART")
+    assert vm.link is first
+    with pytest.raises(KeyError):
+        vm.select_link("USB")
+
+
+def test_select_link_after_error_closes_the_old_link(qapp):
+    vm, first, second = two_link_vm()
+
+    def broken(*_angles):
+        raise OSError("cable pulled")
+
+    first.send_motor_angles = broken
+    vm.connect_link()  # opens, then the first send fails
+    assert vm.link_state is LinkState.ERROR and first.is_connected
+    assert vm.select_link("UART")
+    assert not first.is_connected
+    assert vm.link_state is LinkState.DISCONNECTED
+
+
 def test_ink_trail_is_capped(vm, monkeypatch):
     monkeypatch.setattr(view_model, "TRAIL_MAX_POINTS", 3)
     vm.set_ink(True)
