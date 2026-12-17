@@ -32,6 +32,9 @@ def test_partial_override(tmp_path):
         "robot:\n  lengths: [1, 2, 3]\n",  # wrong count
         "robot:\n  lengths: [100, -1, 100, 100, 50]\n",  # negative
         "robot: 5\n",  # not a mapping
+        "- just\n- a list\n",  # top level not a mapping
+        "app:\n  theme: blue\n",  # unknown theme
+        "robot:\n  initial_position: [1, 2, 3]\n",  # position needs x and y
     ],
 )
 def test_invalid_config_raises(tmp_path, text):

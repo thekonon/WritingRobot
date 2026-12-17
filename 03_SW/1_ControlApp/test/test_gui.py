@@ -1,12 +1,18 @@
 """Smoke tests of the real widgets, headless (QT_QPA_PLATFORM=offscreen, see conftest.py)."""
 
+import json
 import math
+from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt
+from PySide6.QtGui import QEnterEvent, QWheelEvent
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
 from src.config import Config
+from src.gui import app as app_module
+from src.gui import main_window
 from src.gui.app import create_main_window
 from src.gui.view_model import LinkState
 
@@ -161,3 +167,322 @@ def test_record_and_replay(window, tmp_path):
     assert not recorder.has_take
     assert recorder.load(path) == []
     assert recorder.has_take
+
+
+# ------------------------------------------------------------- canvas input
+def send_wheel(widget, pos: QPointF, delta: int, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
+    event = QWheelEvent(
+        pos,
+        pos,
+        QPoint(0, 0),
+        QPoint(0, delta),
+        Qt.MouseButton.NoButton,
+        modifiers,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+def test_wheel_zooms_around_the_cursor(window):
+    canvas = window.canvas
+    scale = canvas.view.scale
+    cursor = QPointF(screen_point(window, 60, 120))
+    send_wheel(canvas, cursor, 120)
+    assert canvas.view.scale > scale
+    assert canvas.view.to_world(cursor.x(), cursor.y()) == pytest.approx((60, 120), abs=0.5)
+
+
+def test_plus_minus_keys_zoom(window):
+    canvas = window.canvas
+    scale = canvas.view.scale
+    QTest.keyClick(canvas, Qt.Key.Key_Plus)
+    assert canvas.view.scale == pytest.approx(scale * 1.25)
+    QTest.keyClick(canvas, Qt.Key.Key_Minus)
+    assert canvas.view.scale == pytest.approx(scale)
+    QTest.keyClick(canvas, Qt.Key.Key_A)  # not a canvas key: ignored
+    QTest.keyRelease(canvas, Qt.Key.Key_A)
+    assert canvas.view.scale == pytest.approx(scale)
+
+
+def test_fit_view_animates_back(window):
+    canvas = window.canvas
+    fitted = (canvas.view.scale, canvas.view.center_x, canvas.view.center_y)
+    QTest.keyClick(canvas, Qt.Key.Key_Plus)
+    canvas.fit_view()
+    canvas.fit_view()  # a second request restarts the running animation
+    wait_until(lambda: canvas.view.scale == pytest.approx(fitted[0]))
+    assert (canvas.view.center_x, canvas.view.center_y) == pytest.approx(fitted[1:])
+
+
+def test_right_double_click_fits(window):
+    canvas = window.canvas
+    QTest.keyClick(canvas, Qt.Key.Key_Plus)
+    zoomed = canvas.view.scale
+    QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, pos=QPoint(300, 300))  # left: no fit
+    assert canvas.view.scale == zoomed
+    QTest.mouseDClick(canvas, Qt.MouseButton.RightButton, pos=QPoint(300, 300))
+    wait_until(lambda: canvas.view.scale < zoomed)
+
+
+def test_space_drag_pans(window):
+    canvas = window.canvas
+    pose = window.vm.pose
+    centre_x = canvas.view.center_x
+    QTest.keyPress(canvas, Qt.Key.Key_Space)
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=QPoint(300, 300))
+    QTest.mouseMove(canvas, QPoint(360, 300))
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=QPoint(360, 300))
+    QTest.keyRelease(canvas, Qt.Key.Key_Space)
+    assert canvas.view.center_x < centre_x
+    assert window.vm.pose == pose
+    assert not canvas._space_held
+
+
+def test_alt_nudge_is_fine(window):
+    window.vm.move_pen_to((30, 140))
+    QTest.keyClick(window.canvas, Qt.Key.Key_Left, Qt.KeyboardModifier.AltModifier)
+    assert window.vm.pose.end_point == pytest.approx((29.9, 140))
+
+
+def test_hover_shows_the_cursor_position(window):
+    canvas = window.canvas
+    QTest.mouseMove(canvas, screen_point(window, 40, 130))
+    x, y = (
+        float(v) for v in window.cursor_status.text().removeprefix("Cursor").removesuffix("mm").split(",")
+    )
+    assert (x, y) == pytest.approx((40, 130), abs=0.5)  # within a pixel
+    canvas.grab()  # hover label inside the canvas
+    corner = QPoint(canvas.width() - 4, canvas.height() - 4)  # out of reach, label flips inwards
+    QTest.mouseMove(canvas, corner)
+    canvas.grab()
+    QApplication.sendEvent(canvas, QEvent(QEvent.Type.Leave))
+    assert window.cursor_status.text() == ""
+    assert canvas._hover is None
+
+
+def test_dragging_out_of_reach_shows_the_target(window):
+    canvas = window.canvas
+    window.vm.move_pen_to((25, 150))
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=screen_point(window, 25, 400))
+    assert window.vm.target == pytest.approx((25, 400), abs=1)
+    assert not canvas.grab().toImage().isNull()  # draws the red ✖ and the dashed line
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=screen_point(window, 25, 400))
+    assert window.vm.target is None
+
+
+def test_smoothing_string_is_drawn_while_the_pen_lags(window):
+    canvas = window.canvas
+    window.smoother.set_smoothing(1.0)
+    window.vm.move_pen_to((25, 150))
+    pen = screen_point(window, 25, 150)
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=pen)  # grab the pen itself
+    QTest.mouseMove(canvas, pen + QPoint(1, 0))  # target 1 px away: too short to draw
+    canvas.grab()
+    QTest.mouseMove(canvas, screen_point(window, -40, 150))
+    assert window.smoother.target is not None
+    canvas.grab()  # line + circle from the pen to the target
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=screen_point(window, -40, 150))
+    window.smoother.cancel()
+
+
+def test_layer_switches(window):
+    sidebar, canvas = window.sidebar, window.canvas
+    for switch, layer in (
+        (sidebar.workspace_switch, "show_workspace"),
+        (sidebar.singularity_switch, "show_singularity"),
+        (sidebar.ghost_switch, "show_ghost"),
+    ):
+        switch.click()
+        assert getattr(canvas, layer) is False
+        canvas.grab()
+        switch.click()
+        assert getattr(canvas, layer) is True
+
+
+# ------------------------------------------------------------- motor dials
+def test_dial_mouse_wheel_and_keys(window):
+    vm, dial = window.vm, window.sidebar.dial_1
+    vm.move_pen_to((30, 140))
+    angle = vm.pose.motor_angles[0]
+    send_wheel(dial, QPointF(10, 10), 120, Qt.KeyboardModifier.ShiftModifier)  # +5°
+    assert vm.pose.motor_angles[0] == pytest.approx(angle + math.radians(5))
+    dial.setFocus()
+    QTest.keyClick(dial, Qt.Key.Key_Down)  # -0.5°
+    assert vm.pose.motor_angles[0] == pytest.approx(angle + math.radians(4.5))
+    QTest.keyClick(dial, Qt.Key.Key_A)  # ignored
+    dial.grab()  # focus ring
+
+    centre, radius = dial._ring()
+    point_at = lambda degrees: QPoint(  # noqa: E731
+        round(centre.x() + radius * math.cos(math.radians(degrees))),
+        round(centre.y() - radius * math.sin(math.radians(degrees))),
+    )
+    target = math.degrees(vm.pose.motor_angles[0]) + 3
+    QTest.mousePress(dial, Qt.MouseButton.LeftButton, pos=point_at(target))
+    QTest.mouseMove(dial, point_at(target + 2))
+    QTest.mouseRelease(dial, Qt.MouseButton.LeftButton, pos=point_at(target + 2))
+    assert math.degrees(vm.pose.motor_angles[0]) == pytest.approx(target + 2, abs=1)
+    QTest.mouseMove(dial, point_at(target - 10))  # no button: does not turn
+    assert math.degrees(vm.pose.motor_angles[0]) == pytest.approx(target + 2, abs=1)
+    QTest.mousePress(dial, Qt.MouseButton.RightButton, pos=point_at(target - 10))  # only left turns
+    assert math.degrees(vm.pose.motor_angles[0]) == pytest.approx(target + 2, abs=1)
+
+    QApplication.sendEvent(dial, QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5)))
+    assert dial._hovered
+    QApplication.sendEvent(dial, QEvent(QEvent.Type.Leave))
+    assert not dial._hovered
+
+
+def test_rejected_dial_angle_flashes_and_snaps_back(window):
+    vm, sidebar = window.vm, window.sidebar
+    vm.move_pen_to((30, 140))
+    angles = vm.pose.motor_angles
+    sidebar.dial_1.angleEdited.emit(math.radians(270))  # arm into the table: rejected
+    assert vm.pose.motor_angles == angles
+    assert sidebar.angle_1_input.value() == pytest.approx(math.degrees(angles[0]), abs=0.05)
+    wait_until(lambda: 0 < sidebar.dial_1._error_level < 1)  # the red flash is fading
+
+
+def test_unchanged_pen_input_does_nothing(window):
+    poses = []
+    window.vm.poseChanged.connect(poses.append)
+    window.sidebar._on_pen_edited()  # editingFinished without a change
+    assert poses == []
+
+
+# ------------------------------------------------------------- main window
+def test_window_geometry_and_settings_are_restored(qapp, tmp_path):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    first = create_main_window(Config(), settings, FakeLink())
+    first.resize(700, 500)  # fits the 800x600 offscreen screen (restoreGeometry clamps)
+    first.smoother.set_smoothing(0.7)
+    first.recorder.set_speed(2.0)
+    first.recorder.set_loop(True)
+    first.show()
+    first.vm.connect_link()
+    first.close()
+    assert first.vm.link_state is LinkState.DISCONNECTED  # closing disconnects
+
+    second = create_main_window(Config(), settings, FakeLink())
+    assert (second.width(), second.height()) == (700, 500)
+    assert second.smoother.smoothing == pytest.approx(0.7)
+    assert (second.recorder.speed, second.recorder.loop) == (2.0, True)
+
+
+def test_broken_settings_fall_back_to_defaults(qapp, tmp_path):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("smoothing", "lots")
+    settings.setValue("replay_speed", 3.0)  # not one of the offered speeds
+    window = create_main_window(Config(), settings, FakeLink())
+    assert window.smoother.smoothing == 0.3
+    assert window.recorder.speed == 1.0
+
+
+def record_take(window) -> None:
+    window.vm.move_pen_to((0, 140))
+    window.toggle_recording()
+    for x in range(0, 21, 5):
+        window.vm.move_pen_to((x, 140))
+    window.toggle_recording()
+
+
+class FakeDialogs:
+    """Replaces QFileDialog: returns a prepared answer instead of opening a dialog."""
+
+    def __init__(self, path) -> None:
+        self.path = str(path)
+
+    def getSaveFileName(self, *_args):  # noqa: N802 - Qt's name
+        return self.path, ""
+
+    def getOpenFileName(self, *_args):  # noqa: N802 - Qt's name
+        return self.path, ""
+
+
+def test_record_and_play_ignore_each_other(window):
+    record_take(window)
+    window.toggle_playback()
+    window.toggle_recording()  # ignored while playing
+    assert window.recorder.state.value == "playing"
+    window.recorder.stop()
+    window.toggle_recording()
+    window.toggle_playback()  # ignored while recording
+    assert window.recorder.state.value == "recording"
+    window.recorder.stop()
+
+
+def test_save_recording(window, tmp_path, monkeypatch):
+    tmp_path = tmp_path / "takes"  # keep the settings file out of the way
+    tmp_path.mkdir()
+    window.settings.setValue("recording_dir", str(tmp_path))
+    dialogs = FakeDialogs("")
+    monkeypatch.setattr(main_window, "QFileDialog", dialogs)
+    window.save_recording()  # nothing recorded: nothing to save
+    record_take(window)
+    window.save_recording()  # dialog cancelled
+    assert list(tmp_path.iterdir()) == []
+
+    dialogs.path = str(tmp_path / "missing" / "take.motion.json")
+    window.save_recording()
+    assert window.statusBar().currentMessage().startswith("Saving failed")
+
+    dialogs.path = str(tmp_path / "sub" / "take.motion.json")
+    (tmp_path / "sub").mkdir()
+    window.save_recording()
+    assert (tmp_path / "sub" / "take.motion.json").exists()
+    assert window.settings.value("recording_dir") == str(tmp_path / "sub")
+    assert "saved" in window.statusBar().currentMessage()
+
+
+def test_open_recording(window, tmp_path, monkeypatch):
+    window.settings.setValue("recording_dir", str(tmp_path))
+    dialogs = FakeDialogs("")
+    monkeypatch.setattr(main_window, "QFileDialog", dialogs)
+    record_take(window)
+    take = tmp_path / "take.motion.json"
+    window.recorder.save(take)
+    data = json.loads(take.read_text())
+    data["lengths"] = [90, 100, 100, 100, 50]
+    take.write_text(json.dumps(data))
+    window.recorder.clear()
+
+    window.open_recording()  # dialog cancelled
+    assert not window.recorder.has_take
+
+    bad = tmp_path / "bad.motion.json"
+    bad.write_text("not json")
+    dialogs.path = str(bad)
+    window.open_recording()
+    assert window.statusBar().currentMessage().startswith("Could not open recording")
+
+    dialogs.path = str(take)
+    window.open_recording()
+    assert window.recorder.has_take
+    assert "Loaded take.motion.json" in window.statusBar().currentMessage()
+    assert "arm lengths" in window.statusBar().currentMessage()  # the geometry warning is shown
+
+    window.toggle_playback()
+    window.open_recording()  # ignored while playing
+    assert window.recorder.state.value == "playing"
+    window.recorder.stop()
+
+
+def test_run_starts_the_event_loop(monkeypatch):
+    calls = []
+
+    class FakeApp:
+        def setApplicationName(self, name):  # noqa: N802 - Qt's name
+            calls.append(name)
+
+        def exec(self):
+            return 7
+
+    class FakeWindow:
+        def show(self):
+            calls.append("shown")
+
+    monkeypatch.setattr(app_module, "QApplication", SimpleNamespace(instance=FakeApp))
+    monkeypatch.setattr(app_module, "create_main_window", lambda config: FakeWindow())
+    assert app_module.run(Config()) == 7
+    assert calls == ["Writing Robot", "shown"]

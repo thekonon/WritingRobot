@@ -3,6 +3,17 @@
 Implemented changes, newest first. Each entry references its proposal from
 [07_proposals.md](07_proposals.md) (done ones are archived in [09_done_proposals.md](09_done_proposals.md)).
 
+## 2026-12-17 – 100 % test coverage
+
+- **Tests:** 61 new tests (117 → 178) covering every line of `src/`. New files `test_mixins.py`,
+  `test_motor_link.py`, `test_workspace.py`; many GUI input paths (wheel, double-click, Space-pan,
+  hover, dials, file dialogs) and error branches. See [05_testing.md](05_testing.md#coverage).
+- **Tooling:** `pytest-cov` in `requirements-dev.txt`, coverage settings in `pyproject.toml`,
+  `.coverage` / `htmlcov/` git-ignored.
+- **Code:** `create_c_file.py` got a testable `main(output)`; the unreachable branch in
+  `value_to_hex` is marked `# pragma: no cover`. No behaviour changed.
+- **Found:** B-10 (misleading message for a misspelled CAN interface) → proposed fix in P-18.
+
 ## 2026-12-17 – Proposals split, drag smoothing, record & replay
 
 - **Docs:** implemented proposals and answered questions moved to

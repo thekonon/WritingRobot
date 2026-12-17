@@ -92,7 +92,7 @@ What you see on the canvas:
 .venv\Scripts\python -m pytest -q
 ```
 
-On 2026-12-17: **97 passed** (including headless GUI tests). Details
+On 2026-12-17: **178 passed, 100 % line coverage** (including headless GUI tests). Details
 are in [05_testing.md](05_testing.md).
 
 ## Logging

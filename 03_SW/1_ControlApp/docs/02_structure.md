@@ -48,12 +48,15 @@
 └── test/
     ├── conftest.py             headless Qt (QT_QPA_PLATFORM=offscreen) + qapp fixture
     ├── test_robot.py           IK, FK (incl. B-08), state safety, tip closure, singular curve
+    ├── test_mixins.py          legacy math helpers (atan2, circle checks)
     ├── test_circle.py          Circle intersection
     ├── test_config.py          config.yaml loading and validation
-    ├── test_can_handler.py     frame layout, sending over python-can's virtual bus
+    ├── test_can_handler.py     frame layout, sending over python-can's virtual bus, socketcan setup (faked)
+    ├── test_motor_link.py      CanMotorLink on the virtual bus, error messages
     ├── test_encoding.py        angle → byte encoders
     ├── test_datamatrix.py      CSV validation, data.c up to date
     ├── test_view_transform.py  camera math
+    ├── test_workspace.py       reachable area with an inner hole (l1 ≠ l2)
     ├── test_view_model.py      ViewModel logic with a FakeLink (clamp, ink, throttle, errors)
     ├── test_motion.py          PenSmoother and MotionRecorder with a fake clock (timing, speed, loop, files)
     └── test_gui.py             real widgets: drag, pan, keys, dial, inputs, connect, theme, render, smoothing, record/replay

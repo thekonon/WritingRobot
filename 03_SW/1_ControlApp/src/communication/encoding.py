@@ -41,7 +41,7 @@ class Calculations:
         after_decimal = int(abs(value) % 1 * 100)
         if before_decimal > 2**16:
             raise ValueError("Too large number to be sent")
-        if after_decimal > 2**8:
+        if after_decimal > 2**8:  # pragma: no cover - unreachable: after_decimal is at most 99
             raise ValueError("Too large number to be sent")
         sign = 0 if value >= 0 else 1
         return [sign, before_decimal >> 8, before_decimal & 0xFF, after_decimal]

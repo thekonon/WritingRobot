@@ -1,7 +1,7 @@
 import can
 import pytest
 
-from src.communication import CANCommunicationHandler, MotorDataFrame
+from src.communication import CANCommunicationHandler, MotorDataFrame, can_handler
 from src.config import CanConfig
 
 
@@ -45,3 +45,67 @@ def test_send_over_virtual_bus():
     assert msg is not None
     assert list(msg.data) == [0, 0, 0, 0, 1, 2, 3, 4]
     assert not handler.is_connected
+
+
+def test_frame_supports_only_one_or_two_motors():
+    with pytest.raises(ValueError):
+        MotorDataFrame(total_motors=3)
+
+
+def test_unknown_message_type():
+    handler = CANCommunicationHandler(CanConfig(interface="virtual", channel="test_unknown_type"))
+    handler.init_communication()
+    try:
+        with pytest.raises(ValueError, match="Unknown message type"):
+            handler.send_data("NoSuchFrame")
+    finally:
+        handler.end_communication()
+
+
+def test_end_without_connection_does_nothing():
+    handler = CANCommunicationHandler()
+    handler.end_communication()
+    assert not handler.is_connected
+
+
+class FakeOs:
+    """Stands in for the os module: records shell commands instead of running them."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.commands: list[str] = []
+
+    def system(self, command: str) -> int:
+        self.commands.append(command)
+        return 0
+
+
+class FakeBus:
+    def __init__(self, **kwargs) -> None:
+        self.kwargs = kwargs
+        self.is_shut_down = False
+
+    def shutdown(self) -> None:
+        self.is_shut_down = True
+
+
+def test_socketcan_is_refused_on_windows(monkeypatch):
+    monkeypatch.setattr(can_handler, "os", FakeOs("nt"))
+    with pytest.raises(NotImplementedError):
+        CANCommunicationHandler(CanConfig(interface="socketcan")).init_communication()
+
+
+def test_socketcan_brings_the_interface_up_and_down(monkeypatch):
+    fake_os = FakeOs("posix")
+    monkeypatch.setattr(can_handler, "os", fake_os)
+    monkeypatch.setattr(can.interface, "Bus", FakeBus)
+    handler = CANCommunicationHandler(CanConfig(interface="socketcan", channel="can0", bitrate=125000))
+    handler.init_communication()
+    bus = handler.bus
+    assert bus.kwargs == {"channel": "can0", "interface": "socketcan", "bitrate": 125000}
+    handler.end_communication()
+    assert bus.is_shut_down
+    assert fake_os.commands == [
+        "sudo ip link set can0 up type can bitrate 125000",
+        "sudo ip link set can0 down",
+    ]

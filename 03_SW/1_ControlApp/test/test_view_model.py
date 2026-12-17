@@ -3,6 +3,7 @@ import math
 import pytest
 from PySide6.QtTest import QTest
 
+from src.gui import view_model
 from src.gui.view_model import LinkState, RobotViewModel
 from src.mechanics.robot import Robot
 
@@ -129,3 +130,32 @@ def test_sending_is_throttled_and_sends_latest(vm):
 def test_angles_in_pose_are_radians(vm):
     vm.move_pen_to((25, 150))
     assert all(0 <= a < math.tau for a in vm.pose.motor_angles)
+
+
+def test_throttle_timer_without_new_pose_sends_nothing(vm):
+    vm.connect_link()
+    QTest.qWait(40)  # the throttle timer fires with nothing pending
+    assert len(vm.link.sent) == 1
+
+
+def test_send_error_is_reported(vm):
+    def broken(*_angles):
+        raise OSError("bus off")
+
+    vm.link.send_motor_angles = broken
+    states = collect(vm.linkStateChanged)
+    vm.connect_link()
+    assert vm.link_state is LinkState.ERROR
+    assert states[-1] == (LinkState.ERROR, "Sending failed: bus off")
+
+
+def test_ink_trail_is_capped(vm, monkeypatch):
+    monkeypatch.setattr(view_model, "TRAIL_MAX_POINTS", 3)
+    vm.set_ink(True)
+    for x in range(20, 40):
+        vm.move_pen_to((x, 140))
+    assert len(vm.trail) == 3
+
+
+def test_clamping_needs_a_reachable_start(vm):
+    assert vm._furthest_reachable((500, 500), (25, 150)) is None

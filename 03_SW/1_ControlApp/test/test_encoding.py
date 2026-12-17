@@ -1,3 +1,5 @@
+import pytest
+
 from src.communication.encoding import Calculations
 
 def test_map_to_data():
@@ -32,3 +34,18 @@ def test_value_to_hex_2():
 
     # Large input
     assert Calculations.value_to_hex_2(1000000) == [1, 24, 0, 0]
+
+
+def test_map_to_data_encodes_degrees():
+    assert Calculations.map_to_data(312.1234564) == [1, 56, 4, 210]
+
+
+@pytest.mark.parametrize("from_max, to_max", [(-1, 360), (360, -1)])
+def test_map_value_needs_increasing_ranges(from_max, to_max):
+    with pytest.raises(ValueError, match="Max must be bigger"):
+        Calculations._map_value(10, 0, from_max, 0, to_max)
+
+
+def test_value_to_hex_rejects_too_large_numbers():
+    with pytest.raises(ValueError, match="Too large"):
+        Calculations.value_to_hex(2**16 + 1)

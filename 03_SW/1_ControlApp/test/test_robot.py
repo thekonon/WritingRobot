@@ -186,3 +186,49 @@ def test_set_motor_angles_other_assembly_mode_raises():
     with pytest.raises(ValueError, match="working mode"):
         robot.set_motor_angles(0.5, 0.5)  # left elbow folded inwards
     assert robot.get_end_point() == end_point
+
+
+def test_set_end_point_needs_two_values():
+    with pytest.raises(ValueError, match="2 elements"):
+        make_robot().set_end_point((1, 2, 3))
+
+
+def test_broken_state_is_reported(monkeypatch):
+    """get_points warns when the two arm tips don't meet (only possible with a corrupted state)."""
+    robot = make_robot()
+    warnings = []
+    monkeypatch.setattr(robot.logger, "warning", warnings.append)
+    robot._internal_angles = [0.0, 0.0, 0.0, 0.0]
+    robot.get_points()
+    assert warnings and "do not meet" in warnings[0]
+
+
+def test_fk_skips_a_candidate_that_ik_rejects(monkeypatch):
+    robot = make_robot()
+    phi1, phi3 = robot._internal_angles[0], robot._internal_angles[2]
+    pen = robot.get_end_point()
+    real_solve = robot._solve
+
+    def solve_only_near_pen(point):
+        if math.dist(point, pen) > 1:
+            raise ValueError("rejected")
+        return real_solve(point)
+
+    monkeypatch.setattr(robot, "_solve", solve_only_near_pen)
+    robot.set_motor_angles(phi1, phi3)
+    assert robot.get_end_point() == pytest.approx(pen)
+
+
+def test_singular_curve_without_gaps_is_one_closed_loop():
+    robot = make_robot(lengths=(10, 100, 200, 100, 5), initial_position=(0, 100))
+    segments = robot.get_limits()
+    assert len(segments) == 1 and len(segments[0]) == 720
+
+
+def test_singular_curve_is_not_split_at_angle_zero():
+    """The sample for angle 0 lies inside a valid stretch: the tail is joined to the head."""
+    robot = make_robot(lengths=(100, 100, 100, 100, 250), initial_position=(125, 150))
+    segments = robot.get_limits()
+    assert len(segments) == 1
+    steps = [math.dist(a, b) for a, b in zip(segments[0], segments[0][1:])]
+    assert max(steps) < 5  # continuous: no jump where the two parts were joined

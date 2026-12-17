@@ -2,3 +2,7 @@ logs/
 
 # saved motion takes (Ctrl+S in the GUI)
 recordings/
+
+# coverage reports (pytest --cov)
+.coverage
+htmlcov/

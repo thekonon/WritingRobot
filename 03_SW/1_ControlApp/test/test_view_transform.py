@@ -47,3 +47,8 @@ def test_fit_shows_whole_rectangle():
 )
 def test_nice_step(raw, expected):
     assert nice_step(raw) == pytest.approx(expected)
+
+
+def test_nice_step_needs_a_positive_value():
+    with pytest.raises(ValueError):
+        nice_step(0)

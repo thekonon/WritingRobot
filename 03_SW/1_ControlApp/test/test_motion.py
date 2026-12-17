@@ -5,6 +5,7 @@ import math
 
 import pytest
 
+from src.gui import recording
 from src.gui.recording import MotionRecorder, MotionState
 from src.gui.smoothing import MAX_TIME_CONSTANT_S, PenSmoother
 from src.gui.view_model import RobotViewModel
@@ -221,3 +222,71 @@ def test_load_rejects_bad_files(vm, clock, tmp_path, content):
     with pytest.raises(ValueError):
         recorder.load(path)
     assert not recorder.has_take
+
+
+def test_smoother_tick_without_target_stops(vm, clock):
+    smoother = PenSmoother(vm, clock)
+    smoother.set_smoothing(1.0)
+    smoother.drag_to((40, 140))
+    smoother.cancel()
+    smoother._timer.start()  # a tick that was already queued when cancel() ran
+    smoother._tick()
+    assert not smoother.is_active
+
+
+def test_smoother_ignores_ticks_without_elapsed_time(vm, clock):
+    smoother = PenSmoother(vm, clock)
+    smoother.set_smoothing(1.0)
+    vm.move_pen_to((0, 140))
+    smoother.drag_to((40, 140))
+    smoother._tick()  # the clock has not moved
+    assert vm.pose.end_point == (0, 140)
+    assert smoother.is_active
+    smoother.cancel()
+
+
+def test_speed_must_be_positive(vm, clock):
+    with pytest.raises(ValueError):
+        MotionRecorder(vm, clock).set_speed(0)
+
+
+def test_changing_speed_while_playing_keeps_the_position(vm, clock):
+    recorder = MotionRecorder(vm, clock)
+    record_stroke(vm, recorder, clock)
+    recorder.play()
+    clock.advance(0.2)  # position 0.2 s at 1x
+    recorder.set_speed(2.0)
+    clock.advance(0.1)  # +0.2 s at 2x
+    recorder._tick()
+    assert vm.pose.end_point == (15, 140)  # samples up to t = 0.4 s
+    recorder.stop()
+
+
+def test_recording_is_capped(vm, clock, monkeypatch):
+    monkeypatch.setattr(recording, "MAX_SAMPLES", 3)
+    recorder = MotionRecorder(vm, clock)
+    record_stroke(vm, recorder, clock)
+    assert len(recorder.samples) == 3
+
+
+def test_play_without_take_does_nothing(vm, clock):
+    recorder = MotionRecorder(vm, clock)
+    recorder.toggle_play()
+    assert recorder.state is MotionState.IDLE
+
+
+def test_toggle_play_stops_playback(vm, clock):
+    recorder = MotionRecorder(vm, clock)
+    record_stroke(vm, recorder, clock)
+    recorder.toggle_play()
+    assert recorder.state is MotionState.PLAYING
+    recorder.toggle_play()
+    assert recorder.state is MotionState.IDLE
+
+
+def test_tick_when_idle_does_nothing(vm, clock):
+    recorder = MotionRecorder(vm, clock)
+    progress = []
+    recorder.progressChanged.connect(lambda *args: progress.append(args))
+    recorder._tick()
+    assert progress == []

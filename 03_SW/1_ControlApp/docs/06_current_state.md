@@ -34,6 +34,7 @@ receive CAN yet either (P-13).
 | B-01 … B-07 | | see [CHANGELOG](CHANGELOG.md) | ✅ fixed |
 | B-08 | FK | FK took the higher-y intersection, so FK(IK(M)) ≠ M for ~25 % of points | ✅ fixed (P-15). It turned out to have two causes: (1) both intersections can be valid elbows-out poses, so the one nearest the current pen wins; (2) the triangle check rejected points 1e-14 mm off a folded arm, so it now has a 1e-9 relative tolerance and the `acos` argument is clamped. |
 | B-09 | ink trail | The pen-down point was lost because `inkChanged` was emitted after the first trail point | ✅ fixed (found by `test_canvas_renders`) |
+| B-10 | `CanMotorLink.open` | A misspelled `can.interface` (e.g. `vritual`) shows "SocketCAN only exists on Linux": python-can's `CanInterfaceNotImplementedError` is a `NotImplementedError`, which the link reads as "socketcan on Windows" | 🔴 open, see P-18 (found while adding coverage tests) |
 
 ## Technical debt / smells
 
@@ -45,5 +46,8 @@ receive CAN yet either (P-13).
 - The interim CAN handler calls `sudo ip link …` through `os.system` (P-05 removes this).
 - `mypy` can't check `src/gui` with PySide6 6.7.0: its bundled `QtGui.pyi` has a syntax error.
   Upgrading PySide6 should fix it.
+- `mixins.check_if_point_is_in_both_circles` and `find_circle_intersections` are unused by the app;
+  they are covered by `test_mixins.py` only so they don't rot (P-18 proposes deleting them).
+- `Calculations.value_to_hex` has an unreachable check (`after_decimal > 2**8`); the whole class goes with P-05.
 - Style: `mixins.py`, `circle.py` and some `__init__.py` files have minor flake8 findings.
   `src/gui` is black-formatted and flake8-clean (line length 110).

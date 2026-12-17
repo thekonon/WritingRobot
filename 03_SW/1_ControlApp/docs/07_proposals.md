@@ -44,6 +44,17 @@ Bug IDs (B-xx) refer to [06_current_state.md](06_current_state.md).
 - **Effort:** XS
 - **Your notes:**
 
+### P-18 Small clean-ups found by the coverage work
+- **Status:** `proposed`
+- **What:**
+  - Fix B-10: in `CanMotorLink.open`, only show the "SocketCAN only exists on Linux" hint when
+    `interface == "socketcan"`; any other `NotImplementedError` becomes
+    "Unknown CAN interface 'vritual'". Add a test.
+  - Delete the unused `mixins.check_if_point_is_in_both_circles` and
+    `mixins.find_circle_intersections` together with `test_mixins.py`'s tests for them.
+- **Effort:** XS
+- **Your notes:**
+
 ---
 
 ## Open questions
